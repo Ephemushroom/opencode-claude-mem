@@ -15,6 +15,7 @@ import type { Context } from '@opencode/plugin/tui/context'
 import type { ResolvedTheme } from '@opencode/theme/tui'
 import type { SyntaxStyle } from '@opentui/core'
 import type { JSX, createElement, insert, onResize, setProp } from '@opentui/solid'
+import { resolveProjectName } from './project-name'
 
 const REFRESH_EVENTS = ['session.created', 'session.execution.succeeded'] as const
 
@@ -65,7 +66,7 @@ export default Plugin.define({
     }
 
     const directory = String(ctx.location?.directory ?? process.cwd())
-    const project = directory.split(/[\\/]/).filter(Boolean).findLast(Boolean) ?? 'unknown-project'
+    const project = resolveProjectName(directory)
     const [state, setState] = ctx.storage.memory<SidebarState>('claude-mem.sidebar', {
       initial: { collapsed: true, view: emptyView(project) },
     })

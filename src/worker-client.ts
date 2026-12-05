@@ -57,7 +57,7 @@ function readPort(value: unknown): number | null {
 }
 
 /** settings.json is flat, or keeps its keys under `env`; either may start with a BOM. */
-function parseSettings(rawSettings: string | null): JsonRecord {
+export function parseSettings(rawSettings: string | null): JsonRecord {
   if (!rawSettings) {
     return {}
   }
@@ -220,9 +220,12 @@ function readEpoch(item: Record<string, unknown>): number | null {
   return typeof at === 'number' && Number.isFinite(at) ? at : null
 }
 
-function readSettingsRaw(): string | null {
+export function readSettingsRaw(
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir()
+): string | null {
   try {
-    return readFileSync(join(dataDirectory(process.env, homedir()), 'settings.json'), 'utf8')
+    return readFileSync(join(dataDirectory(env, home), 'settings.json'), 'utf8')
   } catch {
     return null
   }

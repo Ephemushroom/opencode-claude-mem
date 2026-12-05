@@ -5,6 +5,7 @@ import {
   readMemView,
   viewKey,
 } from './sidebar-model'
+import { resolveProjectName } from './project-name'
 
 interface SolidRuntime {
   createElement(kind: string): unknown
@@ -55,10 +56,6 @@ function materialize(nodes: readonly ViewNode[], solid: SolidRuntime): unknown {
   return root
 }
 
-function projectNameFromDirectory(directory: string): string {
-  return directory.split(/[\\/]/).findLast(Boolean) || 'unknown-project'
-}
-
 const tuiModule = {
   id: 'opencode-claude-mem:tui',
   tui: async (api: any) => {
@@ -86,7 +83,7 @@ const tuiModule = {
     }
 
     const directory = String(api.state?.path?.directory ?? '')
-    const project = projectNameFromDirectory(directory)
+    const project = resolveProjectName(directory)
     const initialView = await readMemView(project, true, directory)
     const [collapsed, setCollapsed] = signal(true)
     const [view, setView] = signal(initialView)

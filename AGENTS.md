@@ -125,6 +125,10 @@ bun src/test-fixtures/tui-runtime.ts offline  # offline state renders and toggle
   `session.created` / `session.execution.succeeded`; setup returns cleanup.
 - Worker endpoint: env, then claude-mem's `settings.json`, then `127.0.0.1` and claude-mem's
   default port (see "Worker requests" above).
+- Both sidebars use `project-name.ts` to mirror Worker 17.2.3: environment mappings,
+  then optional git origin names, then git/marker roots with worktree and submodule names.
+  Marker searches stop at home, temp, and `CLAUDE_CONFIG_DIR` (default `~/.claude`),
+  not the claude-mem data directory; git/filesystem failures fall back silently.
 - Recent rows are fetched only while expanded, keeping the collapsed poll to two requests.
 
 ## Worker API Endpoints (read-only)

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-05
+
+### Fixed
+
+- Both V1 and V2 Memory sidebars now resolve project names using the same rules as the claude-mem Worker (`CLAUDE_MEM_PROJECT_ENVIRONMENTS`, optional `CLAUDE_MEM_PROJECT_NAME_SOURCE=git-remote`, git/marker roots, and worktree/submodule names) instead of taking only the last path segment.
+
 ## [0.7.3] - 2026-11-22
 
 ### Changed

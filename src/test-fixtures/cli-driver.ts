@@ -9,6 +9,7 @@ import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const scenario = process.argv[2] ?? 'render'
+const PROJECT = scenario === 'mapped-project' ? 'mapped-cli-fixture' : 'cli-fixture'
 const held = Promise.withResolvers<void>()
 const requested = Promise.withResolvers<void>()
 let statsCount = 0
@@ -49,7 +50,7 @@ const server = Bun.serve({
     return Response.json({
       items:
         url.pathname === '/api/summaries'
-          ? [{ id: 1, request: 'cli-fixture: Recent session fixture', created_at_epoch: at }]
+          ? [{ id: 1, request: `${PROJECT}: Recent session fixture`, created_at_epoch: at }]
           : [{ id: 2, type: 'feature', title: 'Latest observation fixture', created_at_epoch: at }],
     })
   },
@@ -62,6 +63,11 @@ process.env.CLAUDE_MEM_DATA_DIR = join(tmpdir(), 'mem-cli-driver-no-db')
 process.env.XDG_CACHE_HOME = join(tmpdir(), `mem-cli-driver-cache-${process.pid}`)
 const CAPTURE_OFF = 'capture off · claude-mem is not installed: npx claude-mem install'
 const CHECKOUT = 'D:/work/cli-fixture'
+if (scenario === 'mapped-project') {
+  process.env.CLAUDE_MEM_PROJECT_ENVIRONMENTS = JSON.stringify([
+    { name: PROJECT, patterns: [CHECKOUT] },
+  ])
+}
 if (scenario === 'capture-off') {
   // What the server part writes when nothing captures this checkout's sessions.
   const { captureStatusWriter } = await import('../capture-status')
@@ -292,6 +298,7 @@ try {
     if (healthy) {
       // The project prefix is dropped, each item shows its age, and a click opens details.
       const shown = ui.captureCharFrame()
+      assert.ok(shown.includes(`Memory ${PROJECT}`), shown)
       if (scenario === 'capture-off') {
         // The notice names the fix and sits above the counts.
         assert.ok(shown.includes('! capture off · claude-mem is not installed'), shown)
@@ -325,7 +332,7 @@ try {
       assert.ok(dialogFrame.includes('- First fact'), dialogFrame)
       context.ui.dialog.clear()
       assert.ok(recentProjects.length >= 2)
-      assert.ok(recentProjects.every((project) => project === 'cli-fixture'))
+      assert.ok(recentProjects.every((project) => project === PROJECT))
       observations = 24
       handlers.get('session.execution.succeeded')?.()
       await waitForFrame((frame) => frame.includes('obs 24'))
