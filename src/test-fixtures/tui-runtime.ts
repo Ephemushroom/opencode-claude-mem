@@ -35,6 +35,7 @@ let stats = 0
 let stderr = ''
 let modelRequests = 0
 const offline = process.argv[2] === 'offline'
+const kitty = process.argv[2] === 'kitty'
 const worker = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -54,14 +55,26 @@ const worker = Bun.serve({
     const at = Date.now() - 12 * 60_000
     if (path === '/api/summaries') {
       return Response.json({
-        items: [{ id: 1, request: 'project: Recent session fixture', created_at_epoch: at }],
+        items: [
+          { id: 1, request: 'project: Recent session fixture', created_at_epoch: at },
+          { id: 3, request: '检查项目统计和记忆详情：长标题与中英文混排', created_at_epoch: at },
+          { id: 4, request: 'Release checklist', created_at_epoch: at },
+        ],
       })
     }
     if (path === '/api/observations') {
       return Response.json({
         items: [
           { id: 2, type: 'feature', title: 'Latest observation fixture', created_at_epoch: at },
+          { id: 5, type: 'discovery', title: '确认本地项目统计范围', created_at_epoch: at },
+          { id: 6, type: 'change', title: '更新说明', created_at_epoch: at },
         ],
+      })
+    }
+    if (path === '/api/session/1') {
+      return Response.json({
+        request: 'Recent session fixture',
+        learned: 'Keyboard session detail',
       })
     }
     if (path === '/api/observation/2') {
@@ -172,6 +185,7 @@ try {
     ...process.env,
     ...pkg.env,
     TUI_FIXTURE_TOOLS: pathToFileURL(join(root, 'package.json')).href,
+    MEM_TUI_KITTY: kitty ? '1' : '0',
     HOME: root,
     USERPROFILE: root,
     XDG_CONFIG_HOME: join(root, 'config'),
@@ -187,6 +201,9 @@ try {
     OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1',
     CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
     CLAUDE_MEM_WORKER_PORT: String(worker.port),
+    CLAUDE_MEM_DATA_DIR: join(root, '.claude-mem'),
+    CLAUDE_MEM_WORKER_URL: '',
+    OPENCODE_CLI_CONFIG_CONTENT: '{}',
     TERM: 'xterm-256color',
     COLUMNS: '140',
     LINES: '40',
@@ -199,11 +216,12 @@ try {
     stderr: 'pipe',
     env,
   })
-  const output = driveSidebar(child, evidence)
+  const output = driveSidebar(child, evidence, offline, kitty)
   const errors = new Response(child.stderr).text().then((text) => {
     stderr = text
   })
-  const timeout = setTimeout(() => ready.reject(new Error('TUI readiness timed out')), 60000)
+  // Cold package installation precedes the sequential PTY interaction checks.
+  const timeout = setTimeout(() => ready.reject(new Error('TUI readiness timed out')), 120000)
   try {
     await Promise.race([
       output,
@@ -216,7 +234,7 @@ try {
     await stop()
     await Promise.allSettled([output, errors])
     throw new Error(
-      `${String(error)}; stats=${stats}; ${stderr.slice(-4000)}; evidence=${evidence}; downloads=${pkg.downloads}`,
+      `${String(error)}; stats=${stats}; ${stderr.slice(-4000)}; evidence=${evidence}; downloads=${pkg.downloads}; registry=${pkg.paths.slice(-5)}`,
       { cause: error }
     )
   } finally {

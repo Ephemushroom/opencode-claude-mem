@@ -1,6 +1,16 @@
 import { expect, test } from 'bun:test'
 
-test.each(['render', 'mapped-project', 'offline', 'capture-off', 'inflight-toggle', 'dispose'])(
+test.each([
+  'render',
+  'mapped-project',
+  'offline',
+  'capture-off',
+  'inflight-toggle',
+  'dispose',
+  'geometry',
+  'states',
+  'legacy',
+])(
   'CLI beta contract: %s',
   async (scenario) => {
     // Given a fresh process with the host's reactive Solid export conditions.

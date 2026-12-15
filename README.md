@@ -4,18 +4,19 @@ The **Memory sidebar** for [OpenCode](https://opencode.ai), backed by
 [Claude-Mem](https://github.com/thedotmack/claude-mem).
 
 ```text
-▶ Memory (online, 549 obs)            ← collapsed (default): this project's observations
+▶ Memory 549 obs              ● Online
 
-▼ Memory opencode-claude-mem          ← click the header to expand
-  • obs 549 · sum 51 · ses 13
-  • all 54.0k obs                     ← every project, muted
-  Recent sessions
-  • 发布 0.7.0 前核查与侧边栏项目统计…
-    12m ago
-  Latest
-  ◆ TUI 动态坐标重算修复后连续 4 次…
-    3m ago · #55670
-  Click an item for details           ← opens the full summary or observation
+▼ Memory                     ↻ Queue 2
+@ opencode-claude-mem
+Obs 549     Summaries 51   Sessions 13
+RECENT SESSIONS ──────────────────────
+▢ 发布前核查与侧边栏项目统计       12m
+LATEST ───────────────────────────────
+✓ 修复动态坐标重算                  3m
+  Change                        #55670
+──────────────────────────────────────
+≡ All projects  54.0k obs            ›
+↑ ↓ select    Enter details   Esc exit
 ```
 
 One package brings claude-mem to OpenCode 2, installed and updated like any other plugin:
@@ -30,22 +31,29 @@ One package brings claude-mem to OpenCode 2, installed and updated like any othe
 - **The Worker is started** when nothing answers on its port.
 - **The Memory sidebar**, below.
 
-- Counts are for the current project (the directory name), matching the Worker's own
+- Counts are for the current project, matching the Worker's own
   project filter: case-insensitive, merged projects included. They are read from the Worker's
   database in read-only mode, because its HTTP API reports only global totals. When the
   database is not on this machine or cannot be read, the sidebar shows global totals and
-  labels them `all ·`.
+  labels them `all` when folded and `ALL PROJECTS` when expanded. A dash means unknown,
+  not zero. The three most recent sessions and three latest observations stay project-filtered.
 - Titles are truncated by display width with an ellipsis, so wide CJK text fits; the
   project's own name is dropped from titles, since every row belongs to it.
-- Clicking a recent session or observation opens its details in a dialog; observations show
-  the `get_observations([id])` call that fetches them through MCP.
-- Summary turns yellow while the Worker is processing (`(queue N)`) and red when offline.
-- Icons follow the injected context legend: ◆ feature · ● bugfix · ⚖ decision ·
+- Click anywhere on the Memory header to toggle. In OpenCode 2, click an item for Markdown
+  details, or **All projects** for exact Worker totals (a read-only snapshot, not a project
+  switcher). Observations show the `get_observations([id])` lookup.
+- For keyboard navigation, choose **Focus Memory** from the command palette or click the
+  sidebar footer. Only then do **↑/↓** select a row and **Enter** open it. **Esc** closes
+  the dialog; **Esc** again leaves Memory and restores focus without changing your draft.
+- The status badge shows `Online`, `Queue N`, `Offline` or `Capture off`. Kitty graphics
+  and Sixel with known cell dimensions get pixel icons, badges and keycaps. Other terminals,
+  tmux, image failures and OpenCode 1 use text. OpenCode 1 supports mouse folding only.
+- Text icons follow the injected context legend: ◆ feature · ● bugfix · ⚖ decision ·
   ○ discovery · ↻ refactor · ✓ change · ⚠/⚷ security.
 - Recent rows are fetched only while expanded; collapsed, it polls stats every 5s.
 - Read-only and fail-open: an offline Worker shows the offline state, never blocks the TUI.
 
-Verified on macOS with OpenCode **2.3.0** (built against `@opencode/plugin` 2.2.7,
+Sidebar verified on macOS with OpenCode **2.5.1** (built against `@opencode/plugin` 2.2.7,
 `@opentui/solid` 0.8.1). The Windows paths follow claude-mem's own launcher location but
 have not been run on Windows yet.
 
@@ -133,10 +141,10 @@ add this to `~/.claude-mem/settings.json` (it also applies to Claude Code's sess
 ### Verify
 
 ```bash
-opencode plugin list   # opencode-claude-mem  0.7.1  @ephemushroom/opencode-claude-mem
+opencode plugin list   # opencode-claude-mem  0.8.0  @ephemushroom/opencode-claude-mem
 ```
 
-Open a session: the sidebar shows `▶ Memory (online, …)`, and new observations carry
+Open a session: the sidebar shows `▶ Memory` with an `Online` badge, and new observations carry
 canonical tool names (`Read`, `Edit`, `Bash`) with `files_modified` filled in.
 
 ### Where files go
@@ -166,9 +174,9 @@ Read-file history and opt-in semantic injection are not available.
 
 ## Troubleshooting
 
-- **`(offline)`**: the Worker is not running and could not be started. Run
+- **`Offline`**: the Worker is not running and could not be started. Run
   `npx claude-mem start`; if that command is missing, `npx claude-mem install`.
-- **`(capture off)`**: nothing records this OpenCode's sessions. Expand the sidebar: the
+- **`Capture off`**: nothing records this OpenCode's sessions. Expand the sidebar: the
   first row says why (claude-mem not installed, the Worker did not start, the download
   failed, or a `plugins/claude-mem.js` file that OpenCode has not loaded) and what to do.
   The package looks again every minute.
@@ -194,9 +202,11 @@ bun src/test-fixtures/server-runtime.ts        # installed opencode: download, c
 bun src/test-fixtures/server-runtime.ts mcp    # options.mcp registers the MCP server
 bun src/test-fixtures/server-runtime.ts start  # no Worker: the launcher is run (macOS/Linux)
 bun src/test-fixtures/server-runtime.ts standalone  # plugins/claude-mem.js present: one capture
-bun src/test-fixtures/tui-runtime.ts           # installed opencode: real PTY, render + mouse toggle
+bun src/test-fixtures/tui-runtime.ts           # installed opencode: real PTY, mouse, keyboard, dialogs
 bun src/test-fixtures/tui-runtime.ts offline   # offline state renders and toggles
+bun src/test-fixtures/tui-runtime.ts kitty     # simulated terminal replies; check PTY image output
 bun --conditions=browser src/test-fixtures/cli-driver.ts render   # OpenTUI component driver
+bun --conditions=browser src/test-fixtures/cli-driver.ts geometry # widths, hover, pixels and fallback
 ```
 
 The runtime checks pack the current build, serve it from a temporary local registry, and run

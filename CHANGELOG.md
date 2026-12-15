@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
+### Added
+
+- In OpenCode 2, choose **Focus Memory** in the command palette or click the sidebar footer to navigate with the arrow keys. Enter opens details and Esc returns to the previous view without changing your draft.
+- **All projects** opens a read-only snapshot of the Worker's global counts.
+- Compatible Kitty and Sixel terminals render icons, badges and keycaps as graphics. Other terminals, tmux and OpenCode 1 use text.
+
+### Changed
+
+- The Memory sidebar groups recent sessions and observations, aligns ages and IDs on the right, and shows Worker status in the header. Global counts are explicitly labeled when project counts are unavailable.
+
 ## [0.7.4] - 2026-12-05
 
 ### Fixed

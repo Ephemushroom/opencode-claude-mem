@@ -1,19 +1,28 @@
+import {
+  type BaseRenderable,
+  ImageRenderable,
+  NativeImage,
+  RGBA,
+  TextAttributes,
+} from '@opentui/core'
 import type { Context, SlotClaim, Storage } from '@opencode/plugin/tui/context'
-import { RGBA, TextAttributes } from '@opentui/core'
 import { createComponent, createElement, insert, testRender } from '@opentui/solid'
 import { createStore, produce } from 'solid-js/store'
 import assert from 'node:assert/strict'
 import { createSignal } from 'solid-js'
 import { join } from 'node:path'
 import { rmSync } from 'node:fs'
+import { setRendererCapabilities } from '@opentui/core/testing'
 import { tmpdir } from 'node:os'
 
 const scenario = process.argv[2] ?? 'render'
+const geometry = scenario === 'geometry'
+const states = scenario === 'states'
 const PROJECT = scenario === 'mapped-project' ? 'mapped-cli-fixture' : 'cli-fixture'
 const held = Promise.withResolvers<void>()
 const requested = Promise.withResolvers<void>()
 let statsCount = 0
-let observations = 12
+let observations = geometry ? 81349 : 12
 let healthy = scenario !== 'offline'
 const recentProjects: string[] = []
 const server = Bun.serve({
@@ -23,6 +32,9 @@ const server = Bun.serve({
     const url = new URL(request.url)
     if (url.pathname === '/api/stats') {
       statsCount++
+      if (states) {
+        return Response.json({ database: { sessions: 0, summaries: -1 } })
+      }
       if (statsCount === 1 && ['inflight-toggle', 'dispose'].includes(scenario)) {
         requested.resolve()
         await held.promise
@@ -33,7 +45,10 @@ const server = Bun.serve({
       )
     }
     if (url.pathname === '/api/processing-status') {
-      return Response.json({ queueDepth: 0, isProcessing: false })
+      if (states) {
+        return Response.json({ isProcessing: true })
+      }
+      return Response.json({ queueDepth: geometry ? 10 : 0, isProcessing: geometry })
     }
     if (url.pathname === '/api/observation/2') {
       return Response.json({
@@ -46,7 +61,23 @@ const server = Bun.serve({
       })
     }
     recentProjects.push(url.searchParams.get('project') ?? '')
+    if (states) {
+      return Response.json({ items: [] })
+    }
     const at = Date.now() - 12 * 60_000
+    if (geometry) {
+      assert.equal(url.searchParams.get('limit'), '3')
+      const title = '检查一个很长的中文标题和 English 混排\n不要让它折行到下一条'
+      return Response.json({
+        items: ['discovery', 'change', '未知类型'.repeat(10), 'extra'].map((type, i) => ({
+          id: 82942 - i,
+          request: `${i} ${title}`,
+          title: `${i} ${title}`,
+          type,
+          created_at_epoch: at,
+        })),
+      })
+    }
     return Response.json({
       items:
         url.pathname === '/api/summaries'
@@ -62,7 +93,7 @@ process.env.CLAUDE_MEM_DATA_DIR = join(tmpdir(), 'mem-cli-driver-no-db')
 // The server part's status file lives in the cache directory; keep this machine's out.
 process.env.XDG_CACHE_HOME = join(tmpdir(), `mem-cli-driver-cache-${process.pid}`)
 const CAPTURE_OFF = 'capture off · claude-mem is not installed: npx claude-mem install'
-const CHECKOUT = 'D:/work/cli-fixture'
+const CHECKOUT = states ? `D:/work/${'超长项目名'.repeat(10)}-end` : 'D:/work/cli-fixture'
 if (scenario === 'mapped-project') {
   process.env.CLAUDE_MEM_PROJECT_ENVIRONMENTS = JSON.stringify([
     { name: PROJECT, patterns: [CHECKOUT] },
@@ -73,9 +104,12 @@ if (scenario === 'capture-off') {
   const { captureStatusWriter } = await import('../capture-status')
   captureStatusWriter(CHECKOUT).write({ state: 'problem', message: CAPTURE_OFF })
 }
-const collapsedLabel = scenario === 'capture-off' ? '(capture off)' : '(online,'
+const collapsedLabel = scenario === 'capture-off' ? 'Capture off' : 'Online'
 const { default: plugin } = await import('../package-tui')
 const { WorkerClient } = await import('../worker-client')
+if (geometry) {
+  WorkerClient.getProjectCounts = async () => ({ observations: 131, summaries: 11, sessions: 8 })
+}
 let detailRequests = 0
 const getDetail = WorkerClient.getDetail.bind(WorkerClient)
 WorkerClient.getDetail = (...args) => {
@@ -129,16 +163,19 @@ const ui = await testRender(
     })
     return root
   },
-  { width: 60, height: 18 }
+  { width: 60, height: geometry ? 23 : 18 }
 )
 async function waitForFrame(predicate: (frame: string) => boolean): Promise<void> {
-  const timeout = setTimeout(() => changed.reject(new Error('No matching sidebar update')), 3000)
+  const timeout = setTimeout(
+    () => changed.reject(new Error(`No matching sidebar update:\n${ui.captureCharFrame()}`)),
+    3000
+  )
   try {
     for (;;) {
       const next = changed.promise
       // Each captured frame must follow its corresponding store update.
       // eslint-disable-next-line no-await-in-loop
-      await ui.renderOnce()
+      await ui.flush()
       if (predicate(ui.captureCharFrame())) {
         const spans = ui.captureSpans().lines.flatMap((line) => line.spans)
         const title = spans.find((span) => span.text.includes('Memory'))
@@ -171,8 +208,13 @@ const context = hostStub<Context>({
   location: { directory: CHECKOUT },
   // Host-provided resolved tokens; importing the legacy theme runtime would load a second core.
   theme: hostStub<Context['theme']>({
+    background: hostStub<Context['theme']['background']>({
+      raised: hostStub<Context['theme']['background']['raised']>({
+        base: RGBA.fromHex(states ? '#f4f4f4' : '#1e1e20'),
+      }),
+    }),
     text: hostStub<Context['theme']['text']>({
-      base: RGBA.fromHex('#eeeeee'),
+      base: RGBA.fromHex(states ? '#202020' : '#eeeeee'),
       muted: RGBA.fromHex('#888888'),
       action: hostStub<Context['theme']['text']['action']>({
         primary: hostStub<Context['theme']['text']['action']['primary']>({
@@ -215,6 +257,20 @@ const context = hostStub<Context>({
     },
   }),
   storage: hostStub<Context['storage']>({ memory }),
+  keymap: hostStub<Context['keymap']>({
+    mode: { current: () => 'base', push: () => () => {} },
+    layer(factory) {
+      const layer = factory()
+      if (layer.target) {
+        assert.deepEqual(
+          layer.commands?.map((cmd) => cmd.bind),
+          ['up', 'down', 'return', 'escape']
+        )
+      } else {
+        assert.equal(layer.commands?.[0].title, 'Focus Memory')
+      }
+    },
+  }),
   data: hostStub<Context['data']>({
     on(type, handler) {
       // Events carry no fields consumed by this sidebar; the callback only invalidates stats.
@@ -258,14 +314,232 @@ const context = hostStub<Context>({
   }),
 })
 let cleanup: Awaited<ReturnType<typeof plugin.setup>> = undefined
+
+function images(parent: BaseRenderable): ImageRenderable[] {
+  return parent
+    .getChildren()
+    .flatMap((child) => (child instanceof ImageRenderable ? [child] : images(child)))
+}
+
+async function checkWidth(width: number) {
+  ui.resize(width, 23)
+  await ui.flush()
+  const frame = ui.captureCharFrame()
+  const rows = frame.split('\n').map((line) => line.trimEnd())
+  assert.equal(rows.filter((line) => /1[12]m$/.test(line)).length, 6, frame)
+  assert.equal(rows.filter((line) => /#8294\d$/.test(line)).length, 3, frame)
+  for (const line of rows.filter((s) => /1[12]m$|#8294\d$/.test(s))) {
+    assert.equal(Bun.stringWidth(line), width, line)
+  }
+  assert.match(rows[5], /▢ 0 检查.*\.\.\..*1[12]m/)
+  assert.match(rows[14], /未知类型.*#82940/)
+  assert.match(rows[3], /Obs +131 +Sum\w* +11 +Ses\w* +8/)
+  assert.equal(rows[15], '─'.repeat(width))
+  assert.equal(rows[16].at(-1), '›')
+  assert.ok(rows[17].includes('Focus Memory'))
+  process.stdout.write(`\n${width} cols\n${rows.join('\n').trim()}\n`)
+}
+
+async function checkGeometry() {
+  delete process.env.TMUX
+  await waitForFrame((frame) => frame.includes('131 obs') && frame.includes('Queue 10'))
+  assert.equal(recentProjects.length, 0, 'collapsed poll must not read items')
+  await ui.mockMouse.drag(2, 1, 12, 1)
+  await ui.flush()
+  assert.ok(ui.captureCharFrame().includes('▶ Memory'))
+  await ui.mockMouse.moveTo(59, 1)
+  await ui.flush()
+  await ui.mockMouse.click(59, 1)
+  await waitForFrame((frame) => frame.includes('#82942'))
+  await checkWidth(34)
+  await checkWidth(44)
+  await checkWidth(38)
+  const spans = () => ui.captureSpans().lines
+  const bg = (row: number) => spans()[row].spans[0].bg.toInts()
+  const before = bg(9)
+  await ui.mockMouse.moveTo(36, 10)
+  await ui.flush()
+  assert.notDeepEqual(bg(9), before)
+  assert.deepEqual(bg(9), bg(10), 'hover includes both halves of an observation')
+  assert.deepEqual(bg(9), spans()[9].spans.at(-1)?.bg.toInts(), 'hover reaches age column')
+  await ui.mockMouse.moveTo(10, 17)
+  await ui.flush()
+  assert.deepEqual(bg(9), before)
+  await ui.mockMouse.click(35, 17)
+  await ui.flush()
+  assert.match(ui.captureCharFrame(), /↑ ↓ select.*Enter details.*Esc exit/)
+  const { renderer } = ui
+  setRendererCapabilities(renderer, { sixel: true })
+  await ui.renderOnce()
+  await ui.flush()
+  assert.equal(images(renderer.root).length, 0, 'unresolved Sixel is text')
+  Object.defineProperty(renderer, 'resolution', { value: { width: 38 * 17, height: 23 * 44 } })
+  await ui.renderOnce()
+  await ui.flush()
+  const sixel = images(renderer.root)
+  assert.ok(sixel.length >= 20, `expected native Sixel, saw ${sixel.length} images`)
+  assert.ok(sixel.every((item) => item.effectiveProtocol === 'sixel'))
+  setRendererCapabilities(renderer, { kitty_graphics: true })
+  await ui.renderOnce()
+  await ui.flush()
+  const kitty = images(renderer.root)
+  assert.equal(kitty.length, sixel.length)
+  assert.ok(kitty.every((item) => item.effectiveProtocol === 'kitty'))
+  const corner = (row: number) => {
+    const icon = kitty.find((item) => item.y === row)
+    assert.ok(icon?.image)
+    return [...icon.image.raw().data.subarray(0, 4)]
+  }
+  const ageBackground = spans()[5].spans.at(-1)?.bg.toInts()
+  assert.deepEqual(corner(5), ageBackground, 'selected icon must not cut a hole in the row')
+  const normal = corner(10)
+  await ui.mockMouse.moveTo(32, 10)
+  await ui.flush()
+  assert.notDeepEqual(corner(10), normal)
+  assert.deepEqual(corner(10), bg(10), 'pill corners follow the hovered row')
+  await ui.mockMouse.moveTo(10, 17)
+  await ui.flush()
+  assert.deepEqual(corner(10), normal)
+  const canvas = new Uint8Array(38 * 17 * 44 * 18 * 4)
+  for (const item of kitty) {
+    assert.ok(item.image)
+    const { data, width, height } = item.image.raw()
+    assert.equal(height, 44)
+    assert.equal(width, item.width * 17)
+    assert.ok(item.x + item.width <= 38 && item.height === 1)
+    const ys = []
+    for (let y = 0; y < height; y++) {
+      const scan = data.subarray(y * width * 4, (y + 1) * width * 4)
+      if (scan.some((v, i) => v !== data[i % 4])) {
+        ys.push(y)
+      }
+      canvas.set(scan, ((item.y * 44 + y) * 38 + item.x) * 17 * 4)
+    }
+    if (item.y === 17 || [1, 3, 10, 12].includes(item.y)) {
+      assert.equal(ys.length, item.y === 17 ? 28 : 30)
+      assert.equal(ys[0] + ys[ys.length - 1], 43, 'centered on the row')
+      const edge = ys[0] * width * 4
+      assert.deepEqual(data.slice(edge, edge + 4), data.slice(0, 4), 'rounded corner')
+    }
+  }
+  const evidence = process.env.MEM_TUI_EVIDENCE_DIR
+  if (evidence) {
+    await Bun.write(join(evidence, 'art-646x792.rgba'), canvas)
+  }
+  assert.ok(ui.captureCharFrame().includes('未知类型'), 'unknown types keep native text')
+  setRendererCapabilities(renderer, { kitty_graphics: true, multiplexer: 'tmux' })
+  await ui.renderOnce()
+  await ui.flush()
+  assert.equal(images(renderer.root).length, 0)
+  assert.ok(
+    kitty.every((node) => !node.image),
+    'retired images must be released'
+  )
+  assert.match(ui.captureCharFrame(), /Queue 10[\s\S]*Discovery +#82942/)
+  const { fromPixels } = NativeImage
+  try {
+    NativeImage.fromPixels = () => {
+      throw new Error('simulated native allocation failure')
+    }
+    setRendererCapabilities(renderer, { kitty_graphics: true })
+    await ui.renderOnce()
+    await ui.flush()
+    assert.equal(images(renderer.root).length, 0)
+    assert.match(ui.captureCharFrame(), /Queue 10[\s\S]*Discovery +#82942[\s\S]*Esc exit/)
+  } finally {
+    NativeImage.fromPixels = fromPixels
+  }
+  WorkerClient.getProjectCounts = async () => ({
+    observations: 81349,
+    summaries: 10600000,
+    sessions: 71234,
+  })
+  ui.resize(34, 23)
+  handlers.get('session.created')?.()
+  await waitForFrame((s) => /Obs +81.3k +Sums +10.6M +Ses +71.2k/.test(s))
+  assert.match(ui.captureCharFrame(), /↑ ↓ select.*Enter open.*Esc exit/)
+  healthy = false
+  handlers.get('session.created')?.()
+  await waitForFrame((s) => s.includes('Worker offline'))
+  assert.equal(renderer.currentFocusedRenderable, null, 'offline refresh exits scoped focus')
+  assert.doesNotMatch(ui.captureCharFrame(), /Esc exit|All projects|Queue 10/)
+}
+
+async function checkLegacy() {
+  const { text } = context.theme
+  await plugin.tui({
+    state: { path: { directory: CHECKOUT } },
+    renderer: ui.renderer,
+    theme: {
+      current: {
+        text: text.base,
+        textMuted: text.muted,
+        info: text.action.primary.base,
+        error: text.feedback.error.base,
+        warning: text.feedback.warning.base,
+        success: text.feedback.success.base,
+        borderSubtle: context.theme.border.base,
+      },
+    },
+    slots: {
+      register({ slots }: { slots: { sidebar_content: () => BaseRenderable } }) {
+        setClaim({ append: 'sidebar.content', render: () => slots.sidebar_content })
+      },
+    },
+    lifecycle: {
+      onDispose(fn: () => void) {
+        cleanup = fn
+      },
+    },
+  })
+  ui.resize(34, 18)
+  await ui.flush()
+  assert.match(ui.captureCharFrame(), /▶ Memory all 12 obs/)
+  await ui.mockMouse.click(3, 1)
+  const frame = await ui.waitForFrame((s) => s.includes('Latest observation fixture'))
+  assert.match(frame, /RECENT SESSIONS[\s\S]*Recent session fixture[\s\S]*Feature +#2/)
+  assert.doesNotMatch(frame, /Focus Memory|Enter details|›/)
+  await ui.mockMouse.click(3, 1)
+  await ui.flush()
+  assert.match(ui.captureCharFrame(), /▶ Memory all 12 obs/)
+}
+
+const frameListeners = ui.renderer.listenerCount('frame')
+const capabilityListeners = ui.renderer.listenerCount('capabilities')
 try {
-  cleanup = await plugin.setup(context)
-  assert.equal(typeof cleanup, 'function')
-  assert.equal(handlers.size, 2)
-  if (scenario === 'dispose') {
+  if (scenario !== 'legacy') {
+    cleanup = await plugin.setup(context)
+    assert.equal(typeof cleanup, 'function')
+    assert.equal(handlers.size, 2)
+  }
+  if (scenario === 'legacy') {
+    await checkLegacy()
+  } else if (states) {
+    ui.resize(34, 18)
+    await waitForFrame((s) => s.includes('all — obs') && s.includes('Queue —'))
+    assert.equal(recentProjects.length, 0)
+    await ui.mockMouse.click(3, 1)
+    await waitForFrame((s) => s.includes('No recent rows') && recentProjects.length === 2)
+    const frame = ui.captureCharFrame()
+    assert.match(frame, /@ 超长项目名.*\.\.\..*-end/)
+    assert.match(frame, /ALL PROJECTS ─/)
+    assert.match(frame, /Obs +— +Sum\w* +— +Ses\w* +0/)
+    assert.match(frame, /All projects +— obs +›/)
+    assert.doesNotMatch(frame, /RECENT SESSIONS|LATEST|Queue 0/)
+    const badge = ui.captureSpans().lines[1].spans.find((span) => span.text.includes('Queue'))
+    assert.ok(badge && badge.fg.r < badge.bg.r && badge.bg.r < 0.96, 'light theme tinted status')
+    const row = frame.split('\n').findIndex((s) => s.includes('All projects'))
+    await ui.mockMouse.click(32, row)
+    await alerted.promise
+    assert.equal(detailRequests, 0, 'global snapshot is already available')
+  } else if (geometry) {
+    await checkGeometry()
+  } else if (scenario === 'dispose') {
     await requested.promise
     assert.ok(cleanup)
     await cleanup()
+    assert.equal(ui.renderer.listenerCount('frame'), frameListeners)
+    assert.equal(ui.renderer.listenerCount('capabilities'), capabilityListeners)
     const before = mutations
     held.resolve()
     await statsFinished.promise
@@ -282,31 +556,32 @@ try {
   } else {
     if (scenario === 'inflight-toggle') {
       await requested.promise
-      await ui.renderOnce()
+      await ui.flush()
       await ui.mockMouse.click(3, 1)
       held.resolve()
     } else {
       const initial = scenario === 'capture-off' ? collapsedLabel : '12 obs'
-      await waitForFrame((frame) => frame.includes(healthy ? initial : '(offline)'))
+      await waitForFrame((frame) => frame.includes(healthy ? initial : 'Offline'))
       console.log(ui.captureCharFrame().trimEnd())
       await ui.mockMouse.click(3, 1)
     }
     await waitForFrame((frame) =>
-      frame.includes(healthy ? 'Latest observation fixture' : 'worker offline')
+      frame.includes(healthy ? 'Latest observation fixture' : 'Worker offline')
     )
     console.log(ui.captureCharFrame().trimEnd())
     if (healthy) {
       // The project prefix is dropped, each item shows its age, and a click opens details.
       const shown = ui.captureCharFrame()
-      assert.ok(shown.includes(`Memory ${PROJECT}`), shown)
+      assert.ok(shown.includes(`@ ${PROJECT}`), shown)
+      assert.ok(shown.includes('ALL PROJECTS'), shown)
       if (scenario === 'capture-off') {
         // The notice names the fix and sits above the counts.
         assert.ok(shown.includes('! capture off · claude-mem is not installed'), shown)
-        assert.ok(shown.indexOf('capture off ·') < shown.indexOf('obs 12'), shown)
+        assert.ok(shown.indexOf('capture off ·') < shown.indexOf('Obs  12'), shown)
       }
-      assert.ok(shown.includes('• Recent session fixture'), shown)
+      assert.ok(shown.includes('▢ Recent session fixture'), shown)
       // Ages are measured from the start of the current minute: 12 minutes reads as 11 or 12.
-      assert.match(shown, /1[12]m ago · #2/)
+      assert.match(shown, /Latest observation fixture +1[12]m\s+Feature +#2/)
       const row = shown.split('\n').findIndex((line) => line.includes('Latest observation fixture'))
       await ui.mockMouse.click(6, row, 2)
       assert.equal(detailRequests, 0, 'right-click is not selection')
@@ -335,7 +610,7 @@ try {
       assert.ok(recentProjects.every((project) => project === PROJECT))
       observations = 24
       handlers.get('session.execution.succeeded')?.()
-      await waitForFrame((frame) => frame.includes('obs 24'))
+      await waitForFrame((frame) => frame.includes('Obs  24'))
     } else {
       assert.equal(toasts, 1)
       healthy = true

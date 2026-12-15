@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { describeDetail, formatAge, stripProjectName } from './sidebar-model'
+import {
+  describeDetail,
+  emptyView,
+  formatAge,
+  formatCount,
+  statsDetail,
+  stripProjectName,
+} from './sidebar-model'
 
 describe('stripProjectName', () => {
   test('drops the project name and the punctuation it leaves behind', () => {
@@ -27,13 +34,33 @@ describe('stripProjectName', () => {
 describe('formatAge', () => {
   const now = Date.UTC(2026, 10, 13, 12, 0)
   test('uses minutes, hours and days, then a calendar date', () => {
-    expect(formatAge(now - 20_000, now)).toBe('just now')
-    expect(formatAge(now - 12 * 60_000, now)).toBe('12m ago')
-    expect(formatAge(now - 3 * 3_600_000, now)).toBe('3h ago')
-    expect(formatAge(now - 2 * 86_400_000, now)).toBe('2d ago')
+    expect(formatAge(now - 20_000, now)).toBe('now')
+    expect(formatAge(now - 12 * 60_000, now)).toBe('12m')
+    expect(formatAge(now - 3 * 3_600_000, now)).toBe('3h')
+    expect(formatAge(now - 2 * 86_400_000, now)).toBe('2d')
     expect(formatAge(now - 30 * 86_400_000, now)).toMatch(/^\d{2}-\d{2}$/)
-    expect(formatAge(null, now)).toBe('')
+    expect(formatAge(null, now)).toBe('—')
   })
+})
+
+test('counts stay compact; global detail retains exact totals and unknowns', () => {
+  expect(formatCount(null)).toBe('—')
+  expect(formatCount(0)).toBe('0')
+  expect(formatCount(81349)).toBe('81.3k')
+  expect(formatCount(10200000)).toBe('10.2M')
+  const { message } = statsDetail({
+    ...emptyView('project'),
+    scope: 'project',
+    observations: 4,
+    summaries: 6,
+    sessions: 7,
+    totalObservations: 81349,
+    totalSummaries: 0,
+  })
+  expect(message).toContain('Observations: 81349')
+  expect(message).toContain('Summaries: 0')
+  expect(message).toContain('Sessions: unknown')
+  expect(message).toContain('Queue depth: unknown')
 })
 
 describe('describeDetail', () => {

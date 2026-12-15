@@ -31,6 +31,17 @@ function snapshot(ansi, checkpoint) {
   )
 }
 child.onData((data) => {
+  // xterm-headless has no graphics layer. In the optional protocol probe answer the
+  // host's queries, then verify actual image transmissions in the raw PTY stream.
+  if (process.env.MEM_TUI_KITTY === '1') {
+    const query = data.match(/_Gi=(\d+),[^;]*a=q/)
+    if (query) {
+      child.write(`\u001b_Gi=${query[1]};OK\u001b\\`)
+    }
+    if (data.includes('\u001b[14t')) {
+      child.write(`\u001b[4;${terminal.rows * 44};${terminal.cols * 17}t`)
+    }
+  }
   terminal.write(data, () => {
     snapshot(data)
   })

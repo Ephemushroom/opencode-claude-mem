@@ -1,10 +1,5 @@
-import {
-  POLL_INTERVAL_MS,
-  type ViewNode,
-  buildMemNodes,
-  readMemView,
-  viewKey,
-} from './sidebar-model'
+import { POLL_INTERVAL_MS, readMemView, viewKey } from './sidebar-model'
+import { type ViewNode, buildMemNodes } from './sidebar-layout'
 import { resolveProjectName } from './project-name'
 
 interface SolidRuntime {

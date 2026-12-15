@@ -16,6 +16,8 @@ export async function serveRuntimePackage(root: string) {
   const registry = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
+    // Don't drop the PTY host's install request before the upstream 30s deadline.
+    idleTimeout: 35,
     async fetch(request) {
       const url = new URL(request.url)
       const path = decodeURIComponent(url.pathname)
