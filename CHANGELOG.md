@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-16
+
+### Fixed
+
+- Memory badges, counts, icons and keycaps use antialiased artwork instead of hand-drawn lettering. No system fonts are required for graphics.
+- Observation badges repaint an extra column on the right so a one-cell shift or a shorter label does not leave a stray rounded edge.
+
 ## [0.8.0] - 2026-12-15
 
 ### Added

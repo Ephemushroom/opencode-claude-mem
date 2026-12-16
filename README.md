@@ -46,15 +46,16 @@ One package brings claude-mem to OpenCode 2, installed and updated like any othe
   sidebar footer. Only then do **↑/↓** select a row and **Enter** open it. **Esc** closes
   the dialog; **Esc** again leaves Memory and restores focus without changing your draft.
 - The status badge shows `Online`, `Queue N`, `Offline` or `Capture off`. Kitty graphics
-  and Sixel with known cell dimensions get pixel icons, badges and keycaps. Other terminals,
+  and Sixel with known cell dimensions get antialiased icons, badges and keycaps. No font
+  installation or download is needed. Titles stay in your terminal font. Other terminals,
   tmux, image failures and OpenCode 1 use text. OpenCode 1 supports mouse folding only.
 - Text icons follow the injected context legend: ◆ feature · ● bugfix · ⚖ decision ·
   ○ discovery · ↻ refactor · ✓ change · ⚠/⚷ security.
 - Recent rows are fetched only while expanded; collapsed, it polls stats every 5s.
 - Read-only and fail-open: an offline Worker shows the offline state, never blocks the TUI.
 
-Sidebar verified on macOS with OpenCode **2.5.1** (built against `@opencode/plugin` 2.2.7,
-`@opentui/solid` 0.8.1). The Windows paths follow claude-mem's own launcher location but
+Sidebar verified on macOS with OpenCode **2.5.1** (built against `@opencode/plugin` 2.5.1,
+`@opentui/solid` 0.9.18). The Windows paths follow claude-mem's own launcher location but
 have not been run on Windows yet.
 
 ## Setup (OpenCode 2)
@@ -141,7 +142,7 @@ add this to `~/.claude-mem/settings.json` (it also applies to Claude Code's sess
 ### Verify
 
 ```bash
-opencode plugin list   # opencode-claude-mem  0.8.0  @ephemushroom/opencode-claude-mem
+opencode plugin list   # opencode-claude-mem  0.8.1  @ephemushroom/opencode-claude-mem
 ```
 
 Open a session: the sidebar shows `▶ Memory` with an `Online` badge, and new observations carry
@@ -207,6 +208,7 @@ bun src/test-fixtures/tui-runtime.ts offline   # offline state renders and toggl
 bun src/test-fixtures/tui-runtime.ts kitty     # simulated terminal replies; check PTY image output
 bun --conditions=browser src/test-fixtures/cli-driver.ts render   # OpenTUI component driver
 bun --conditions=browser src/test-fixtures/cli-driver.ts geometry # widths, hover, pixels and fallback
+bun --conditions=browser src/test-fixtures/cli-driver.ts placements # badge changes and one-cell shifts
 ```
 
 The runtime checks pack the current build, serve it from a temporary local registry, and run
@@ -214,6 +216,10 @@ the installed `opencode` in an isolated home with a fake Worker and model. They 
 your config or memory database. The server check downloads the real `claude-mem` release. Set `MEM_TUI_EVIDENCE_DIR` to keep the captured
 collapsed, expanded, detail-dialog and re-collapsed frames.
 
+The Bun build uses the checked-in `src/sidebar-masks.ts`. To regenerate it, see
+[`scripts/sidebar-masks.py`](scripts/sidebar-masks.py) for the pinned fonts and command.
+
 ## License
 
-MIT
+MIT for the code and icons. The bundled Nunito and JetBrains Mono glyph masks are
+distributed under the [SIL Open Font License 1.1](LICENSE.fonts).

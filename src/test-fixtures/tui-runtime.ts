@@ -35,7 +35,7 @@ let stats = 0
 let stderr = ''
 let modelRequests = 0
 const offline = process.argv[2] === 'offline'
-const kitty = process.argv[2] === 'kitty'
+const kitty = !offline && (process.argv[2] === 'kitty' || process.env.MEM_TUI_KITTY === '1')
 const worker = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,

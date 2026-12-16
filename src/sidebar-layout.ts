@@ -41,6 +41,7 @@ const marks = {
 export type Mark = keyof typeof marks
 export interface Artwork {
   kind: 'icon' | 'pill' | 'key' | 'rule'
+  align?: 'left' | 'center' | 'right'
   mark?: Mark
   label: string
 }
@@ -118,6 +119,11 @@ const kinds = {
   security_note: 'warning',
 } as const
 
+function typeLabel(type: string) {
+  const label = type.trim().replaceAll(/[_\s]+/g, ' ') || 'Unknown'
+  return label[0].toUpperCase() + label.slice(1)
+}
+
 function status(view: MemSidebarView, theme: Theme): [string, ColorInput, Mark] {
   if (!view.healthy) {
     return ['Offline', theme.error, 'bad']
@@ -170,6 +176,17 @@ export function buildMemNodes(
     })
   }
   const size = (node: ViewNode) => Number(node.props.width ?? Bun.stringWidth(node.text ?? ''))
+  const pillWidth = (label: string, mark?: Mark) =>
+    controls?.measure?.({ kind: 'pill', label, mark }) ?? 0
+  // Repaint the entire previous slot, including its empty pixels. A text spacer
+  // alone cannot cover a partial bitmap left behind by a terminal.
+  const slot = (node: ViewNode, columns: number, align: Artwork['align']) => {
+    if (node.artwork && columns > 0) {
+      node.artwork.align = align
+      node.props.width = columns
+    }
+    return node
+  }
   const rule = (heading = '') => {
     const columns = Math.max(1, width - (heading ? heading.length + 1 : 0))
     const bar = decorate(text(border, '─'.repeat(columns), { flexShrink: 1 }), {
@@ -185,7 +202,13 @@ export function buildMemNodes(
   }
 
   const [state, tone, mark] = status(view, theme)
-  const chip = badge(state, tone, mark)
+  // formatCount gives at most four digits or a compact value such as 88.8M.
+  const compact = '88.8M'
+  const statusWidth = Math.max(
+    pillWidth('Capture off', 'bad'),
+    pillWidth(`Queue ${compact}`, 'busy')
+  )
+  const chip = slot(badge(state, tone, mark), statusWidth, 'right')
   const header = [text(muted, collapsed ? '▶' : '▼'), text(ink, 'Memory', { attributes: 1 })]
   if (collapsed && view.healthy) {
     const count = `${view.scope === 'all' ? 'all ' : ''}${formatCount(view.observations)}`
@@ -220,8 +243,16 @@ export function buildMemNodes(
     rows.push(rule('ALL PROJECTS'))
   }
   const values = [view.observations, view.summaries, view.sessions].map(formatCount)
-  let counts = values.map((value) => badge(value))
-  const available = () => width - counts.reduce((sum, node) => sum + size(node), 0) - 5
+  const countWidth = pillWidth(compact)
+  // Keep the full labels at 37 columns. The last slot needs no trailing gutter;
+  // paintArt can trim the pill's side padding for a compact count like 88.8M.
+  const lastWidth = Math.max(pillWidth('8888'), Math.min(countWidth, width - 20 - 2 * countWidth))
+  let counts = values.map((value, i) =>
+    slot(badge(value), i === 2 ? lastWidth : countWidth, 'center')
+  )
+  // Pixel slots include their own side bearings. Text needs explicit gaps.
+  const gap = counts.every((node) => node.artwork) ? 0 : 1
+  const available = () => width - counts.reduce((sum, node) => sum + size(node), 0) - gap * 5
   if (available() < 10) {
     counts = values.map((value) => badge(value, ink, undefined, false))
   }
@@ -232,7 +263,7 @@ export function buildMemNodes(
   ]
   rows.push(
     line(
-      counts.map((node, i) => line([text(muted, labels[i]), node], { gap: 1 })),
+      counts.map((node, i) => line([text(muted, labels[i]), node], { gap })),
       { justifyContent: 'space-between' }
     )
   )
@@ -250,17 +281,22 @@ export function buildMemNodes(
   }
   if (view.recentObservations.length) {
     rows.push(rule('LATEST'))
+    // Leave an opaque guard cell even after the widest supported tag. Moving
+    // the sidebar left one column must repaint the old tag's rightmost cell.
+    const tagWidth = Math.max(...Object.keys(kinds).map((kind) => pillWidth(typeLabel(kind)))) + 1
     for (const { id, title: name, type, at } of view.recentObservations) {
       const kind = Object.hasOwn(kinds, type) ? (type as keyof typeof kinds) : 'unknown'
       const color = kind === 'unknown' ? muted : (theme[kinds[kind]] ?? lavender)
-      const label = type.trim().replaceAll(/[_\s]+/g, ' ') || 'Unknown'
-      const tag = badge(label[0].toUpperCase() + label.slice(1), color)
+      const tag = badge(typeLabel(type), color)
       const identifier = `#${id}`
-      if (kind === 'unknown' || size(tag) + identifier.length + 4 > width) {
+      const room = width - identifier.length - 4
+      if (kind === 'unknown' || size(tag) + (tag.artwork ? 1 : 0) > room) {
         // Worker-defined types and tight columns use native truncation; never clip the ID.
         delete tag.artwork
         delete tag.props.width
         Object.assign(tag.props, { flexShrink: 1, truncate: true })
+      } else {
+        slot(tag, Math.min(tagWidth, room), 'left')
       }
       rows.push(
         choice(
@@ -284,7 +320,11 @@ export function buildMemNodes(
   const all = [
     icon('database', theme.database ?? theme.success),
     text(ink, 'All projects', { attributes: 1 }),
-    badge(`${formatCount(view.totalObservations)} obs`),
+    slot(
+      badge(`${formatCount(view.totalObservations)} obs`),
+      pillWidth(`${compact} obs`) + 1,
+      'left'
+    ),
     space(),
   ]
   if (controls) {

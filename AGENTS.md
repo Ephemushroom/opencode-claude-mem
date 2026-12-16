@@ -13,7 +13,7 @@ Worker and reports its state to the sidebar.
 
 - **Runtime**: Bun · **Language**: TypeScript (strict) · **Package manager**: Bun (`bun.lock`)
 - **SDK**: `@opencode/plugin` / `@opencode/theme` pinned to the installed OpenCode release
-  (currently `2.2.7`); `@opentui/solid` and `@opentui/core` match its peer range (`0.8.1`).
+  (currently `2.5.1`); `@opentui/solid` and `@opentui/core` match its peer range (`0.9.18`).
 - **Entry points**:
   - `src/server.ts` — OpenCode **V2** server plugin at `./server` (id `opencode-claude-mem`)
   - `src/official-sync.ts` — downloads and verifies the official plugin and MCP server

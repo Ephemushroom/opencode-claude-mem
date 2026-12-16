@@ -137,6 +137,7 @@ export async function driveSidebar(
   try {
     if (kitty) {
       await wait('collapsed', () => screen.includes('▶ Memory 7 obs'))
+      await capture('collapsed')
       await toggle(
         'expanded',
         () => screen.includes('Latest observation fixture') && screen.includes('Focus Memory')
@@ -144,11 +145,13 @@ export async function driveSidebar(
       await step('focused', click('Focus Memory'))
       await capture('focused')
       assert.match(screen, /select +details +exit/)
-      const images = ansi
-        .split(`${esc}_G`)
-        .filter((cmd) => cmd.startsWith('a=t,f=32,') && cmd.split(';')[0].includes('v=44'))
+      // OpenTUI may omit the alpha channel when the entire bitmap is opaque.
+      const commands = ansi.split(`${esc}_G`)
+      const images = commands.filter((cmd) => /^a=t,f=(24|32),s=\d+,v=44,/.test(cmd))
       assert.ok(images.length >= 20, `Expected Kitty images, received ${images.length}`)
-      process.stdout.write(`Kitty: ${images.length} RGBA transmissions at 44px\n`)
+      const placements = commands.filter((cmd) => cmd.startsWith('a=p,'))
+      assert.ok(placements.length >= 20, `Expected Kitty placements, received ${placements.length}`)
+      process.stdout.write(`Kitty: ${images.length} RGB/RGBA transmissions at 44px\n`)
       assert.ok(!screen.includes('Discovery'), 'type is drawn in pixels')
       await toggle(
         'recollapsed',
@@ -195,7 +198,7 @@ export async function driveSidebar(
       await step('draft', 'preserved-draft')
       assert.ok(screen.includes('preserved-draft'), 'typing goes to composer')
       const focused = await step('focused', click('Focus Memory'))
-      await writeFile(join(evidence, 'focused.txt'), screen)
+      await capture('focused')
       assert.match(screen, /↑ ↓ select.*Enter details.*Esc exit/)
       const first = screen.split('\n').findIndex((s) => s.includes('Recent session fixture'))
       const column = screen.split('\n')[first].indexOf('Recent session fixture')

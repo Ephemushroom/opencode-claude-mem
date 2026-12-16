@@ -1,5 +1,6 @@
 import {
   type BaseRenderable,
+  BoxRenderable,
   ImageRenderable,
   NativeImage,
   RGBA,
@@ -16,13 +17,18 @@ import { setRendererCapabilities } from '@opentui/core/testing'
 import { tmpdir } from 'node:os'
 
 const scenario = process.argv[2] ?? 'render'
-const geometry = scenario === 'geometry'
+const placements = scenario === 'placements'
+const geometry = scenario === 'geometry' || placements
 const states = scenario === 'states'
 const PROJECT = scenario === 'mapped-project' ? 'mapped-cli-fixture' : 'cli-fixture'
 const held = Promise.withResolvers<void>()
 const requested = Promise.withResolvers<void>()
 let statsCount = 0
 let observations = geometry ? 81349 : 12
+let queueDepth = geometry ? 10 : 0
+let counts = { observations: 131, summaries: 11, sessions: 8 }
+let types = ['discovery', 'change', placements ? 'security_alert' : '未知类型'.repeat(10), 'extra']
+let firstID = 82942
 let healthy = scenario !== 'offline'
 const recentProjects: string[] = []
 const server = Bun.serve({
@@ -48,7 +54,7 @@ const server = Bun.serve({
       if (states) {
         return Response.json({ isProcessing: true })
       }
-      return Response.json({ queueDepth: geometry ? 10 : 0, isProcessing: geometry })
+      return Response.json({ queueDepth, isProcessing: geometry })
     }
     if (url.pathname === '/api/observation/2') {
       return Response.json({
@@ -69,8 +75,8 @@ const server = Bun.serve({
       assert.equal(url.searchParams.get('limit'), '3')
       const title = '检查一个很长的中文标题和 English 混排\n不要让它折行到下一条'
       return Response.json({
-        items: ['discovery', 'change', '未知类型'.repeat(10), 'extra'].map((type, i) => ({
-          id: 82942 - i,
+        items: types.map((type, i) => ({
+          id: firstID - i,
           request: `${i} ${title}`,
           title: `${i} ${title}`,
           type,
@@ -108,7 +114,7 @@ const collapsedLabel = scenario === 'capture-off' ? 'Capture off' : 'Online'
 const { default: plugin } = await import('../package-tui')
 const { WorkerClient } = await import('../worker-client')
 if (geometry) {
-  WorkerClient.getProjectCounts = async () => ({ observations: 131, summaries: 11, sessions: 8 })
+  WorkerClient.getProjectCounts = async () => counts
 }
 let detailRequests = 0
 const getDetail = WorkerClient.getDetail.bind(WorkerClient)
@@ -340,6 +346,143 @@ async function checkWidth(width: number) {
   process.stdout.write(`\n${width} cols\n${rows.join('\n').trim()}\n`)
 }
 
+// Absolute pixel bounds from the native image, not from the layout's estimate.
+function pillBounds(item: ImageRenderable) {
+  assert.ok(item.image)
+  const { data, width, height } = item.image.raw()
+  assert.equal(width, item.width * 17)
+  assert.equal(height, 44)
+  const x = item.x * 17
+  const painted = (i: number) =>
+    data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]
+  let left = width
+  let right = -1
+  for (let i = 0; i < data.length; i += 4) {
+    assert.equal(data[i + 3], 255, 'replacement must also be opaque outside the pill')
+    if (painted(i)) {
+      left = Math.min(left, (i / 4) % width)
+      right = Math.max(right, (i / 4) % width)
+    }
+  }
+  assert.ok(left < right)
+  // The sample's extra cap was separated from the pill by a strip of bare row.
+  const mid = Math.floor(height / 2) * width
+  for (let col = left; col <= right; col++) {
+    assert.ok(painted((mid + col) * 4), 'a pill must not have a detached cap')
+  }
+  return { row: item.y, x, end: x + width, left: x + left, right: x + right }
+}
+
+async function checkPlacements() {
+  delete process.env.TMUX
+  const { renderer } = ui
+  ui.resize(38, 23)
+  await waitForFrame((s) => s.includes('Queue 10'))
+  await ui.mockMouse.click(3, 1)
+  await waitForFrame((s) => s.includes('#82942'))
+  Object.defineProperty(renderer, 'resolution', {
+    get: () => ({ width: renderer.terminalWidth * 17, height: renderer.terminalHeight * 44 }),
+  })
+  setRendererCapabilities(renderer, { kitty_graphics: true })
+  await ui.renderOnce()
+  await ui.flush()
+
+  const tags = [10, 12, 14]
+  const snapshot = () =>
+    images(renderer.root)
+      .filter((item) => [1, 3, 16, ...tags].includes(item.y) && item.width > 1)
+      .map(pillBounds)
+  // Move the same Change one cell left. On a terminal retaining the previous
+  // bitmap, the old last cell must be overwritten, not left to the text layer.
+  const [host] = renderer.root.getChildren()
+  assert.ok(host instanceof BoxRenderable)
+  host.paddingLeft = 1
+  await ui.flush()
+  // At 37 columns the last count has the least space. Crossing the compact
+  // number boundary must not shift any of the three image rectangles.
+  const countSlots = () =>
+    snapshot()
+      .filter((part) => part.row === 3)
+      .map(({ x, end }) => [x, end])
+  const small = countSlots()
+  counts = { observations: 81349, summaries: 10600000, sessions: 88800000 }
+  firstID = 82941
+  handlers.get('session.created')?.()
+  await waitForFrame((s) => !s.includes('#82942') && s.includes('#82941'))
+  assert.deepEqual(countSlots(), small)
+  const shifted = snapshot()
+  host.paddingLeft = 0
+  await ui.flush()
+  const wide = snapshot()
+  assert.equal(wide.length, 8)
+  for (const [index, old] of shifted.entries()) {
+    if (tags.includes(old.row)) {
+      const next = wide[index]
+      assert.equal(old.x - next.x, 17)
+      assert.equal(old.right - next.right, 17)
+      assert.ok(next.end > old.right, `stale last cell: ${JSON.stringify({ old, next })}`)
+    }
+  }
+
+  types = ['change', 'discovery', 'security_alert']
+  firstID = 82943
+  counts = { observations: 9, summaries: 9, sessions: 1 }
+  queueDepth = 9
+  observations = 19
+  handlers.get('session.created')?.()
+  await waitForFrame((s) => s.includes('#82943'))
+  const narrow = snapshot()
+  assert.equal(narrow.length, wide.length)
+  // Queue 10 → 9, project and global counts, Discovery ↔ Change in the same slots.
+  for (const [index, old] of wide.entries()) {
+    const next = narrow[index]
+    assert.equal(next.row, old.row)
+    assert.ok(next.x <= old.left && next.end > old.right, JSON.stringify({ old, next }))
+    if (tags.includes(old.row)) {
+      assert.equal(next.left, old.left, 'surplus columns must not shift the label')
+      assert.ok(next.end - next.right > 17, 'one full clean cell beyond the right cap')
+    }
+  }
+  assert.equal(wide[0].right, narrow[0].right, 'Queue stays right-aligned')
+  assert.ok(wide[0].left < narrow[0].left)
+  assert.ok(wide[1].right > narrow[1].right)
+  assert.ok(wide[4].right > narrow[4].right && wide[5].right < narrow[5].right)
+  process.stdout.write(`${JSON.stringify({ shifted, wide, narrow })}\n`)
+
+  await ui.mockMouse.moveTo(11, 10)
+  await ui.flush()
+  assert.deepEqual(snapshot(), narrow, 'hover repaints in place')
+  await ui.mockMouse.click(35, 17)
+  await ui.flush()
+  const focus = renderer.currentFocusedRenderable
+  assert.ok(focus)
+  for (const width of [34, 44, 38]) {
+    ui.resize(width, 23)
+    // eslint-disable-next-line no-await-in-loop
+    await ui.flush()
+    assert.equal(renderer.currentFocusedRenderable, focus)
+    const rows = ui.captureCharFrame().split('\n')
+    // captureCharFrame represents the images themselves as block characters.
+    assert.match(rows[3], /Obs.*Sum.*Ses/)
+    assert.match(rows[17], /select.*(open|details).*exit/)
+    for (const row of tags) {
+      assert.match(rows[row], /#8294\d$/)
+      assert.equal(Bun.stringWidth(rows[row]), width)
+    }
+    assert.equal(snapshot().length, 8)
+    assert.ok(images(renderer.root).every((item) => item.x >= 0 && item.x + item.width <= width))
+  }
+  const expanded = images(renderer.root)
+  await ui.mockMouse.click(3, 1)
+  await waitForFrame((s) => s.includes('▶ Memory') && !s.includes('All projects'))
+  assert.equal(renderer.currentFocusedRenderable, null)
+  assert.equal(images(renderer.root).length, 1, 'only the header badge survives folding')
+  assert.ok(
+    expanded.every((item) => !item.image),
+    'release the retired native images'
+  )
+}
+
 async function checkGeometry() {
   delete process.env.TMUX
   await waitForFrame((frame) => frame.includes('131 obs') && frame.includes('Queue 10'))
@@ -532,6 +675,8 @@ try {
     await ui.mockMouse.click(32, row)
     await alerted.promise
     assert.equal(detailRequests, 0, 'global snapshot is already available')
+  } else if (placements) {
+    await checkPlacements()
   } else if (geometry) {
     await checkGeometry()
   } else if (scenario === 'dispose') {

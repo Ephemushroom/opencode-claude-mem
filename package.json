@@ -1,10 +1,11 @@
 {
   "name": "@ephemushroom/opencode-claude-mem",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Claude-Mem for OpenCode: capture through the official claude-mem plugin, memory tools and the Memory sidebar in one package",
   "type": "module",
   "files": [
-    "dist"
+    "dist",
+    "LICENSE.fonts"
   ],
   "exports": {
     "./server": {
@@ -51,12 +52,12 @@
     "access": "public"
   },
   "dependencies": {
-    "@opentui/solid": "0.8.1"
+    "@opentui/solid": "0.9.18"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.2.7",
-    "@opencode/theme": "2.2.7",
-    "@opentui/core": "0.8.1",
+    "@opencode/plugin": "2.5.1",
+    "@opencode/theme": "2.5.1",
+    "@opentui/core": "0.9.18",
     "@types/bun": "latest",
     "oxfmt": "^0.33.0",
     "oxlint": "^1.63.0",
