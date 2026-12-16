@@ -4,9 +4,9 @@ The **Memory sidebar** for [OpenCode](https://opencode.ai), backed by
 [Claude-Mem](https://github.com/thedotmack/claude-mem).
 
 ```text
-▶ Memory 549 obs              ● Online
+▶ Memory 549 obs  ● Online          ▦
 
-▼ Memory                     ↻ Queue 2
+▼ Memory  ↻ Queue 2     ▦ Dashboard ↗
 @ opencode-claude-mem
 Obs 549     Summaries 51   Sessions 13
 RECENT SESSIONS ──────────────────────
@@ -16,7 +16,6 @@ LATEST ────────────────────────�
   Change                        #55670
 ──────────────────────────────────────
 ≡ All projects  54.0k obs            ›
-↑ ↓ select    Enter details   Esc exit
 ```
 
 One package brings claude-mem to OpenCode 2, installed and updated like any other plugin:
@@ -39,15 +38,18 @@ One package brings claude-mem to OpenCode 2, installed and updated like any othe
   not zero. The three most recent sessions and three latest observations stay project-filtered.
 - Titles are truncated by display width with an ellipsis, so wide CJK text fits; the
   project's own name is dropped from titles, since every row belongs to it.
-- Click anywhere on the Memory header to toggle. In OpenCode 2, click an item for Markdown
-  details, or **All projects** for exact Worker totals (a read-only snapshot, not a project
-  switcher). Observations show the `get_observations([id])` lookup.
-- For keyboard navigation, choose **Focus Memory** from the command palette or click the
-  sidebar footer. Only then do **↑/↓** select a row and **Enter** open it. **Esc** closes
-  the dialog; **Esc** again leaves Memory and restores focus without changing your draft.
+- Click **Memory** or its status to fold or expand the sidebar. In OpenCode 2, click an
+  item for Markdown details, or **All projects** for exact Worker totals (a read-only
+  snapshot, not a project switcher). Observations show the `get_observations([id])` lookup.
+- In OpenCode 2, click **▦ Dashboard ↗** at the right of the Memory header to open
+  `http://localhost:37777/` in your default browser without toggling Memory or taking
+  keyboard focus. Look for just **▦** when folded or when the full button won't fit.
+  The button works even when the Worker is offline. The address is fixed, independent of
+  Worker settings. **Ctrl+P → Memory → Show dashboard** also works with the sidebar
+  hidden and has no default shortcut. **Esc** closes item details.
 - The status badge shows `Online`, `Queue N`, `Offline` or `Capture off`. Kitty graphics
-  and Sixel with known cell dimensions get antialiased icons, badges and keycaps. No font
-  installation or download is needed. Titles stay in your terminal font. Other terminals,
+  and Sixel with known cell dimensions get antialiased icons, badges and button artwork.
+  No font installation or download is needed. Titles stay in your terminal font. Other terminals,
   tmux, image failures and OpenCode 1 use text. OpenCode 1 supports mouse folding only.
 - Text icons follow the injected context legend: ◆ feature · ● bugfix · ⚖ decision ·
   ○ discovery · ↻ refactor · ✓ change · ⚠/⚷ security.
@@ -142,7 +144,7 @@ add this to `~/.claude-mem/settings.json` (it also applies to Claude Code's sess
 ### Verify
 
 ```bash
-opencode plugin list   # opencode-claude-mem  0.8.1  @ephemushroom/opencode-claude-mem
+opencode plugin list   # opencode-claude-mem  0.8.2  @ephemushroom/opencode-claude-mem
 ```
 
 Open a session: the sidebar shows `▶ Memory` with an `Online` badge, and new observations carry
@@ -203,18 +205,20 @@ bun src/test-fixtures/server-runtime.ts        # installed opencode: download, c
 bun src/test-fixtures/server-runtime.ts mcp    # options.mcp registers the MCP server
 bun src/test-fixtures/server-runtime.ts start  # no Worker: the launcher is run (macOS/Linux)
 bun src/test-fixtures/server-runtime.ts standalone  # plugins/claude-mem.js present: one capture
-bun src/test-fixtures/tui-runtime.ts           # installed opencode: real PTY, mouse, keyboard, dialogs
+bun src/test-fixtures/tui-runtime.ts           # real PTY, mouse, palette, fake browser opener, dialogs
 bun src/test-fixtures/tui-runtime.ts offline   # offline state renders and toggles
 bun src/test-fixtures/tui-runtime.ts kitty     # simulated terminal replies; check PTY image output
 bun --conditions=browser src/test-fixtures/cli-driver.ts render   # OpenTUI component driver
 bun --conditions=browser src/test-fixtures/cli-driver.ts geometry # widths, hover, pixels and fallback
+bun --conditions=browser src/test-fixtures/cli-driver.ts header # button bounds, wide counts and long status
 bun --conditions=browser src/test-fixtures/cli-driver.ts placements # badge changes and one-cell shifts
 ```
 
 The runtime checks pack the current build, serve it from a temporary local registry, and run
 the installed `opencode` in an isolated home with a fake Worker and model. They never touch
 your config or memory database. The server check downloads the real `claude-mem` release. Set `MEM_TUI_EVIDENCE_DIR` to keep the captured
-collapsed, expanded, detail-dialog and re-collapsed frames.
+collapsed, expanded, hover, held-button, detail-dialog and re-collapsed frames and the
+fake opener's URL log.
 
 The Bun build uses the checked-in `src/sidebar-masks.ts`. To regenerate it, see
 [`scripts/sidebar-masks.py`](scripts/sidebar-masks.py) for the pinned fonts and command.

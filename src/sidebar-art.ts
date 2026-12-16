@@ -92,25 +92,25 @@ function dimensions(art: Artwork, cell: Cell) {
     return
   }
   const key = art.kind === 'key'
-  const height = Math.round(cell.height * (key ? 0.64 : 0.68))
+  const height = Math.round(cell.height * (key ? 0.82 : 0.68))
   // Limit the advance on narrow cells so three compact counts still fit at 34 columns.
-  const cap = Math.min(height * 0.56, cell.width * 1.04)
+  const cap = key
+    ? Math.min((height * 2) / 3, cell.width * 1.43)
+    : Math.min(height * 0.56, cell.width * 1.04)
   const scale = cap / text.cap
   const symbol = art.mark ? cap * (art.mark === 'bad' ? 1 : 1.1) : 0
   const prefix = symbol ? symbol + cap * 0.37 : 0
   const ink = prefix + text.width * scale
-  const padding = key ? 0.48 : 0.76
-  const natural = Math.max(height, Math.round(ink + height * padding))
-  // Adjacent arrow keys have no text spacer. Preserve a visible gap without
-  // jumping from two to three columns on narrow cells.
-  const arrow = key && (art.label === '↑' || art.label === '↓')
-  const width = arrow ? Math.min(natural, 2 * cell.width - Math.round(height * 0.21)) : natural
   const inset = Math.max(1, Math.round(height * 0.04))
+  // The button fills its entire cell target (apart from the antialiasing inset).
+  const width = key
+    ? (art.label === 'grid' ? 3 : Math.ceil(ink / cell.width + 1.7)) * cell.width - 2 * inset
+    : Math.max(height, Math.round(ink + height * 0.76))
   return { height, width, text, scale, symbol, prefix, ink, inset }
 }
 
 export function artColumns(art: Artwork, cell: Cell): number | undefined {
-  if (art.kind === 'rule' || art.kind === 'icon') {
+  if (art.kind === 'rule' || art.kind === 'icon' || art.kind === 'clear') {
     return 1
   }
   const box = dimensions(art, cell)
@@ -190,6 +190,9 @@ export function paintArt(
   data[3] = 255
   const pixels = new Uint32Array(data.buffer)
   pixels.fill(pixels[0])
+  if (art.kind === 'clear') {
+    return image.fromPixels(data, w, h, { owner: renderer.nativeScene.resourceContext })
+  }
   const foreground = fg.toInts()
   const background = bg.toInts()
   const pixel = (x: number, y: number, color: number[], coverage: number) => {
@@ -223,7 +226,7 @@ export function paintArt(
     const edge = width / 2 + inset
     const cx = { left: edge, center: w / 2, right: w - edge }[art.align ?? 'center']
     const mid = Math.floor((h - height) / 2) + height / 2
-    const r = art.kind === 'key' ? height * 0.21 : height / 2
+    const r = art.kind === 'key' ? height * 0.25 : height / 2
     for (let y = mid - height / 2; y < mid + height / 2; y++) {
       for (let x = Math.floor(cx - width / 2); x < cx + width / 2; x++) {
         const dx = Math.max(0, Math.abs(x + 0.5 - cx) - width / 2 + r)

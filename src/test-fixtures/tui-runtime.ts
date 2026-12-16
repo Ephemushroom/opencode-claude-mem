@@ -13,6 +13,10 @@ const root = await mkdtemp(join(tmpdir(), 'mem-tui-runtime-'))
 const evidence = process.env.MEM_TUI_EVIDENCE_DIR ?? join(root, 'evidence')
 const config = join(root, 'config', 'opencode')
 const work = join(root, 'project')
+const opener = join(root, process.platform === 'darwin' ? 'open' : 'xdg-open')
+const launches = join(root, 'launches')
+await writeFile(launches, '')
+await writeFile(opener, '#!/bin/sh\nprintf "%s\\n" "$@" >> "$MEM_TUI_LAUNCHES"\n', { mode: 0o755 })
 await mkdir(config, { recursive: true })
 await mkdir(work)
 await mkdir(evidence, { recursive: true })
@@ -74,7 +78,7 @@ const worker = Bun.serve({
     if (path === '/api/session/1') {
       return Response.json({
         request: 'Recent session fixture',
-        learned: 'Keyboard session detail',
+        learned: 'Clicked session detail',
       })
     }
     if (path === '/api/observation/2') {
@@ -185,6 +189,9 @@ try {
     ...process.env,
     ...pkg.env,
     TUI_FIXTURE_TOOLS: pathToFileURL(join(root, 'package.json')).href,
+    PATH: process.platform === 'win32' ? process.env.PATH : `${root}:${process.env.PATH}`,
+    MEM_TUI_OPENER: opener,
+    MEM_TUI_LAUNCHES: launches,
     MEM_TUI_KITTY: kitty ? '1' : '0',
     HOME: root,
     USERPROFILE: root,
@@ -216,7 +223,7 @@ try {
     stderr: 'pipe',
     env,
   })
-  const output = driveSidebar(child, evidence, offline, kitty)
+  const output = driveSidebar(child, evidence, offline, kitty, launches)
   const errors = new Response(child.stderr).text().then((text) => {
     stderr = text
   })
@@ -243,6 +250,11 @@ try {
   }
   await Promise.all([child.exited, output, errors])
   assert.equal(modelRequests, 0)
+  const opened = await readFile(launches, 'utf8')
+  const expected = process.platform === 'win32' ? 0 : 2 + Number(!kitty)
+  assert.equal(opened, 'http://localhost:37777/\n'.repeat(expected))
+  await writeFile(join(evidence, 'launches.txt'), opened)
+  process.stdout.write(`Fake opener: ${opened}`)
   assert.equal(
     await readFile(sidebarPath, 'utf8'),
     sidebar,

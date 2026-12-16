@@ -20,12 +20,16 @@ const scenario = process.argv[2] ?? 'render'
 const placements = scenario === 'placements'
 const geometry = scenario === 'geometry' || placements
 const states = scenario === 'states'
+const header = scenario === 'header'
 const PROJECT = scenario === 'mapped-project' ? 'mapped-cli-fixture' : 'cli-fixture'
 const held = Promise.withResolvers<void>()
 const requested = Promise.withResolvers<void>()
 let statsCount = 0
-let observations = geometry ? 81349 : 12
+let observations = geometry || header ? 81349 : 12
 let queueDepth = geometry ? 10 : 0
+if (header) {
+  queueDepth = 88800000
+}
 let counts = { observations: 131, summaries: 11, sessions: 8 }
 let types = ['discovery', 'change', placements ? 'security_alert' : '未知类型'.repeat(10), 'extra']
 let firstID = 82942
@@ -138,6 +142,17 @@ let mutations = 0
 let slotDisposals = 0
 let eventDisposals = 0
 let toasts = 0
+let dashboard: (() => void) | undefined = undefined
+const launches: string[][] = []
+const { spawn } = Bun
+// Install before *any* hit test, including the ones that should never launch.
+assert.ok(
+  Reflect.set(Bun, 'spawn', (args: string[]) => {
+    launches.push(args)
+    throw new Error('missing opener')
+  })
+)
+const warning = Promise.withResolvers<string>()
 const [dialog, setDialog] = createSignal<Parameters<Context['ui']['dialog']['show']>[0]>()
 let onDialogClosed: (() => void) | undefined = undefined
 const alerted = Promise.withResolvers<void>()
@@ -216,11 +231,11 @@ const context = hostStub<Context>({
   theme: hostStub<Context['theme']>({
     background: hostStub<Context['theme']['background']>({
       raised: hostStub<Context['theme']['background']['raised']>({
-        base: RGBA.fromHex(states ? '#f4f4f4' : '#1e1e20'),
+        base: RGBA.fromHex(states || header ? '#f4f4f4' : '#1e1e20'),
       }),
     }),
     text: hostStub<Context['theme']['text']>({
-      base: RGBA.fromHex(states ? '#202020' : '#eeeeee'),
+      base: RGBA.fromHex(states || header ? '#202020' : '#eeeeee'),
       muted: RGBA.fromHex('#888888'),
       action: hostStub<Context['theme']['text']['action']>({
         primary: hostStub<Context['theme']['text']['action']['primary']>({
@@ -267,14 +282,18 @@ const context = hostStub<Context>({
     mode: { current: () => 'base', push: () => () => {} },
     layer(factory) {
       const layer = factory()
-      if (layer.target) {
-        assert.deepEqual(
-          layer.commands?.map((cmd) => cmd.bind),
-          ['up', 'down', 'return', 'escape']
-        )
-      } else {
-        assert.equal(layer.commands?.[0].title, 'Focus Memory')
-      }
+      assert.equal(claim(), undefined, 'registered before slot mount')
+      assert.equal(dashboard, undefined)
+      assert.equal(layer.mode, 'global')
+      assert.equal(layer.commands?.length, 1)
+      const command = layer.commands?.[0]
+      assert.ok(command?.run)
+      assert.equal(command.group, 'Memory')
+      assert.equal(command.title, 'Show dashboard')
+      assert.equal(command.palette, true)
+      assert.equal(command.bind, undefined)
+      const { run } = command
+      dashboard = () => Reflect.apply(run, undefined, [])
     },
   }),
   data: hostStub<Context['data']>({
@@ -299,7 +318,10 @@ const context = hostStub<Context>({
       }
     },
     toast: {
-      show() {
+      show(options) {
+        if (options.variant === 'warning') {
+          warning.resolve(String(options.message))
+        }
         toasts++
       },
     },
@@ -327,6 +349,139 @@ function images(parent: BaseRenderable): ImageRenderable[] {
     .flatMap((child) => (child instanceof ImageRenderable ? [child] : images(child)))
 }
 
+function pixelHeader(width: number, columns: number) {
+  const parts = images(ui.renderer.root).filter((item) => item.y === 1)
+  assert.equal(parts.length, 3)
+  const [status, gap, action] = parts
+  assert.equal(status.x + status.width, gap.x)
+  assert.equal(gap.x + gap.width, action.x)
+  assert.ok(gap.image && gap.width > 0)
+  const { data } = gap.image.raw()
+  assert.ok(
+    data.every((v, i) => v === data[i % 4]),
+    'clear all retired header pixels'
+  )
+  assert.equal(data[3], 255)
+  assert.equal(action.width, columns)
+  assert.equal(action.x + action.width, width)
+  assert.equal(action.height, 1)
+  if (ui.captureCharFrame().includes('▼ Memory')) {
+    assert.equal(status.x, 9, 'status immediately follows Memory')
+  }
+  return action
+}
+
+async function exerciseAction(width: number, columns: number, name: string) {
+  const { mockMouse: mouse, renderer } = ui
+  const initial = launches.length
+  const left = width - columns
+  const right = width - 1
+  const [, before] = ui.captureCharFrame().split('\n')
+  const sample = async (state: string) => {
+    await ui.flush()
+    assert.equal(ui.captureCharFrame().split('\n')[1], before)
+    if (before.includes('▦')) {
+      const [, { spans }] = ui.captureSpans().lines
+      const span = spans.find((s) => s.text.includes('▦'))
+      assert.ok(span && span.attributes & TextAttributes.BOLD)
+      assert.equal(Bun.stringWidth(span.text), columns)
+      return span.bg.toInts()
+    }
+    const { image } = pixelHeader(width, columns)
+    assert.ok(image)
+    const { data, width: w } = image.raw()
+    const evidence = process.env.MEM_TUI_EVIDENCE_DIR
+    if (evidence) {
+      await Bun.write(join(evidence, `${name}-${state}-${w}x44.rgba`), data)
+    }
+    return [...data.subarray((22 * w + 5) * 4, (22 * w + 5) * 4 + 4)]
+  }
+  await mouse.moveTo(left - 1, 1)
+  const idle = await sample('idle')
+  await mouse.click(left - 1, 1)
+  await mouse.click(right, 1, 2)
+  await mouse.drag(left, 1, right, 1)
+  await mouse.drag(right, 1, 3, 1)
+  await mouse.drag(3, 1, left, 1)
+  await mouse.moveTo(left - 1, 1)
+  assert.deepEqual(await sample('cancel'), idle)
+  assert.equal(launches.length, initial)
+  await mouse.moveTo(left, 1)
+  const hover = await sample('hover')
+  assert.notDeepEqual(hover, idle)
+  await mouse.pressDown(left, 1)
+  const pressed = await sample('pressed')
+  assert.notDeepEqual(pressed, hover)
+  assert.notDeepEqual(pressed, idle)
+  assert.equal(launches.length, initial)
+  await mouse.release(left, 1)
+  assert.deepEqual(await sample('release'), hover)
+  await mouse.click(Math.floor((left + right) / 2), 1)
+  await mouse.click(right, 1)
+  await mouse.moveTo(right, 0)
+  assert.deepEqual(await sample('leave'), idle)
+  assert.equal(launches.length, initial + 3, 'both edges and center launch once each')
+  assert.ok(launches.every((args) => args.at(-1) === 'http://localhost:37777/'))
+  assert.equal(renderer.currentFocusedRenderable, null)
+  assert.equal(detailRequests, 0)
+  process.stdout.write(
+    `${name}: ${JSON.stringify({ before, left, right, idle, hover, pressed })}\n`
+  )
+}
+
+async function checkHeader() {
+  delete process.env.TMUX
+  ui.resize(34, 18)
+  await waitForFrame((s) => s.includes('Queue 88.8M'))
+  assert.match(ui.captureCharFrame(), /▶ Memory all 81.3k Queue 88.8M  ▦ /)
+  await exerciseAction(34, 3, 'folded')
+  assert.equal(recentProjects.length, 0)
+  await ui.mockMouse.click(21, 1) // Status is part of the toggle, not the launch target.
+  await waitForFrame((s) => s.includes('Latest observation fixture'))
+  assert.equal(launches.length, 3)
+  assert.match(ui.captureCharFrame(), /▼ Memory +↻ Queue 88.8M +▦ *\n/)
+  await exerciseAction(34, 3, 'compact')
+  ui.resize(38, 18)
+  await ui.flush()
+  assert.match(ui.captureCharFrame(), /▼ Memory ↻ Queue 88.8M +▦ Dashboard ↗/)
+  await exerciseAction(38, 15, 'labelled')
+  const { renderer } = ui
+  Object.defineProperty(renderer, 'resolution', {
+    get: () => ({ width: renderer.terminalWidth * 17, height: renderer.terminalHeight * 44 }),
+  })
+  setRendererCapabilities(renderer, { kitty_graphics: true })
+  await ui.renderOnce()
+  await ui.flush()
+  await exerciseAction(38, 14, 'light')
+  ui.resize(34, 18)
+  await ui.flush()
+  await exerciseAction(34, 3, 'light-grid')
+  await ui.mockMouse.click(4, 1)
+  await waitForFrame((s) => s.includes('▶ Memory all 81.3k'))
+  pixelHeader(34, 3)
+  assert.equal(launches.length, 15)
+  const { captureStatusWriter } = await import('../capture-status')
+  captureStatusWriter(CHECKOUT).write({ state: 'problem', message: CAPTURE_OFF })
+  await ui.mockMouse.click(4, 1)
+  await waitForFrame((s) => s.includes('! capture off'))
+  for (const width of [34, 37, 38, 44]) {
+    ui.resize(width, 18)
+    // eslint-disable-next-line no-await-in-loop
+    await ui.flush()
+    pixelHeader(width, width === 34 ? 3 : 14)
+  }
+  setRendererCapabilities(renderer, { kitty_graphics: true, multiplexer: 'tmux' })
+  await ui.renderOnce()
+  await ui.flush()
+  assert.match(ui.captureCharFrame(), /▼ Memory +! Capture off +▦ Dashboard ↗/)
+  ui.resize(34, 18)
+  await ui.flush()
+  assert.match(ui.captureCharFrame(), /▼ Memory +! Capture off +▦ *\n/)
+  await ui.mockMouse.click(3, 1)
+  await waitForFrame((s) => s.includes('▶ Memory all 81.3k Capture off  ▦'))
+  assert.equal(launches.length, 15)
+}
+
 async function checkWidth(width: number) {
   ui.resize(width, 23)
   await ui.flush()
@@ -342,7 +497,10 @@ async function checkWidth(width: number) {
   assert.match(rows[3], /Obs +131 +Sum\w* +11 +Ses\w* +8/)
   assert.equal(rows[15], '─'.repeat(width))
   assert.equal(rows[16].at(-1), '›')
-  assert.ok(rows[17].includes('Focus Memory'))
+  assert.equal(rows[17], '')
+  assert.match(rows[1], /^▼ Memory +↻ Queue 10 +▦( Dashboard ↗)?$/)
+  assert.equal(Bun.stringWidth(rows[1]), width - 1)
+  assert.equal(rows[1].includes('Dashboard'), width >= 35)
   process.stdout.write(`\n${width} cols\n${rows.join('\n').trim()}\n`)
 }
 
@@ -388,10 +546,13 @@ async function checkPlacements() {
   await ui.flush()
 
   const tags = [10, 12, 14]
-  const snapshot = () =>
-    images(renderer.root)
-      .filter((item) => [1, 3, 16, ...tags].includes(item.y) && item.width > 1)
+  const snapshot = () => {
+    const all = images(renderer.root)
+    const status = all.find((item) => item.y === 1)
+    return all
+      .filter((item) => item === status || ([3, 16, ...tags].includes(item.y) && item.width > 1))
       .map(pillBounds)
+  }
   // Move the same Change one cell left. On a terminal retaining the previous
   // bitmap, the old last cell must be overwritten, not left to the text layer.
   const [host] = renderer.root.getChildren()
@@ -443,8 +604,8 @@ async function checkPlacements() {
       assert.ok(next.end - next.right > 17, 'one full clean cell beyond the right cap')
     }
   }
-  assert.equal(wide[0].right, narrow[0].right, 'Queue stays right-aligned')
-  assert.ok(wide[0].left < narrow[0].left)
+  assert.equal(wide[0].left, narrow[0].left, 'Queue stays adjacent to Memory')
+  assert.ok(wide[0].right > narrow[0].right)
   assert.ok(wide[1].right > narrow[1].right)
   assert.ok(wide[4].right > narrow[4].right && wide[5].right < narrow[5].right)
   process.stdout.write(`${JSON.stringify({ shifted, wide, narrow })}\n`)
@@ -452,11 +613,8 @@ async function checkPlacements() {
   await ui.mockMouse.moveTo(11, 10)
   await ui.flush()
   assert.deepEqual(snapshot(), narrow, 'hover repaints in place')
-  await ui.mockMouse.click(35, 17)
-  await ui.flush()
   const focus = renderer.currentFocusedRenderable
-  assert.ok(focus)
-  for (const width of [34, 44, 38]) {
+  for (const width of [34, 37, 44, 38]) {
     ui.resize(width, 23)
     // eslint-disable-next-line no-await-in-loop
     await ui.flush()
@@ -464,19 +622,25 @@ async function checkPlacements() {
     const rows = ui.captureCharFrame().split('\n')
     // captureCharFrame represents the images themselves as block characters.
     assert.match(rows[3], /Obs.*Sum.*Ses/)
-    assert.match(rows[17], /select.*(open|details).*exit/)
+    assert.equal(rows[17].trim(), '')
     for (const row of tags) {
       assert.match(rows[row], /#8294\d$/)
       assert.equal(Bun.stringWidth(rows[row]), width)
     }
     assert.equal(snapshot().length, 8)
+    pixelHeader(width, 14)
     assert.ok(images(renderer.root).every((item) => item.x >= 0 && item.x + item.width <= width))
   }
   const expanded = images(renderer.root)
+  await exerciseAction(38, 14, 'dark')
   await ui.mockMouse.click(3, 1)
   await waitForFrame((s) => s.includes('▶ Memory') && !s.includes('All projects'))
   assert.equal(renderer.currentFocusedRenderable, null)
-  assert.equal(images(renderer.root).length, 1, 'only the header badge survives folding')
+  await exerciseAction(38, 3, 'dark-grid')
+  assert.ok(
+    images(renderer.root).every((item) => item.y === 1),
+    'only the header survives folding'
+  )
   assert.ok(
     expanded.every((item) => !item.image),
     'release the retired native images'
@@ -490,11 +654,12 @@ async function checkGeometry() {
   await ui.mockMouse.drag(2, 1, 12, 1)
   await ui.flush()
   assert.ok(ui.captureCharFrame().includes('▶ Memory'))
-  await ui.mockMouse.moveTo(59, 1)
+  await ui.mockMouse.moveTo(3, 1)
   await ui.flush()
-  await ui.mockMouse.click(59, 1)
+  await ui.mockMouse.click(3, 1)
   await waitForFrame((frame) => frame.includes('#82942'))
   await checkWidth(34)
+  await checkWidth(37)
   await checkWidth(44)
   await checkWidth(38)
   const spans = () => ui.captureSpans().lines
@@ -508,9 +673,19 @@ async function checkGeometry() {
   await ui.mockMouse.moveTo(10, 17)
   await ui.flush()
   assert.deepEqual(bg(9), before)
-  await ui.mockMouse.click(35, 17)
+  await ui.mockMouse.drag(35, 1, 5, 1)
+  assert.equal(launches.length, 0)
+  await ui.mockMouse.moveTo(35, 1)
+  await ui.mockMouse.click(35, 1)
   await ui.flush()
-  assert.match(ui.captureCharFrame(), /↑ ↓ select.*Enter details.*Esc exit/)
+  assert.equal(launches.length, 1)
+  assert.equal(launches[0].at(-1), 'http://localhost:37777/')
+  assert.equal(await warning.promise, 'http://localhost:37777/')
+  assert.ok(dashboard)
+  dashboard()
+  assert.equal(launches.length, 2)
+  assert.deepEqual(launches[1], launches[0])
+  assert.equal(ui.renderer.currentFocusedRenderable, null)
   const { renderer } = ui
   setRendererCapabilities(renderer, { sixel: true })
   await ui.renderOnce()
@@ -520,7 +695,7 @@ async function checkGeometry() {
   await ui.renderOnce()
   await ui.flush()
   const sixel = images(renderer.root)
-  assert.ok(sixel.length >= 20, `expected native Sixel, saw ${sixel.length} images`)
+  assert.ok(sixel.length >= 16, `expected native Sixel, saw ${sixel.length} images`)
   assert.ok(sixel.every((item) => item.effectiveProtocol === 'sixel'))
   setRendererCapabilities(renderer, { kitty_graphics: true })
   await ui.renderOnce()
@@ -534,7 +709,7 @@ async function checkGeometry() {
     return [...icon.image.raw().data.subarray(0, 4)]
   }
   const ageBackground = spans()[5].spans.at(-1)?.bg.toInts()
-  assert.deepEqual(corner(5), ageBackground, 'selected icon must not cut a hole in the row')
+  assert.deepEqual(corner(5), ageBackground, 'icon must not cut a hole in the row')
   const normal = corner(10)
   await ui.mockMouse.moveTo(32, 10)
   await ui.flush()
@@ -558,8 +733,8 @@ async function checkGeometry() {
       }
       canvas.set(scan, ((item.y * 44 + y) * 38 + item.x) * 17 * 4)
     }
-    if (item.y === 17 || [1, 3, 10, 12].includes(item.y)) {
-      assert.equal(ys.length, item.y === 17 ? 28 : 30)
+    if ([1, 3, 10, 12].includes(item.y) && ys.length) {
+      assert.equal(ys.length, item.y === 1 && item.x + item.width === 38 ? 36 : 30)
       assert.equal(ys[0] + ys[ys.length - 1], 43, 'centered on the row')
       const edge = ys[0] * width * 4
       assert.deepEqual(data.slice(edge, edge + 4), data.slice(0, 4), 'rounded corner')
@@ -588,7 +763,7 @@ async function checkGeometry() {
     await ui.renderOnce()
     await ui.flush()
     assert.equal(images(renderer.root).length, 0)
-    assert.match(ui.captureCharFrame(), /Queue 10[\s\S]*Discovery +#82942[\s\S]*Esc exit/)
+    assert.match(ui.captureCharFrame(), /Queue 10 +▦ Dashboard ↗[\s\S]*Discovery +#82942/)
   } finally {
     NativeImage.fromPixels = fromPixels
   }
@@ -600,11 +775,13 @@ async function checkGeometry() {
   ui.resize(34, 23)
   handlers.get('session.created')?.()
   await waitForFrame((s) => /Obs +81.3k +Sums +10.6M +Ses +71.2k/.test(s))
-  assert.match(ui.captureCharFrame(), /↑ ↓ select.*Enter open.*Esc exit/)
+  assert.match(ui.captureCharFrame(), /Queue 10 +▦ *\n/)
+  await exerciseAction(34, 3, 'allocation-fallback')
   healthy = false
   handlers.get('session.created')?.()
   await waitForFrame((s) => s.includes('Worker offline'))
-  assert.equal(renderer.currentFocusedRenderable, null, 'offline refresh exits scoped focus')
+  await exerciseAction(34, 15, 'offline')
+  assert.equal(renderer.currentFocusedRenderable, null)
   assert.doesNotMatch(ui.captureCharFrame(), /Esc exit|All projects|Queue 10/)
 }
 
@@ -641,7 +818,7 @@ async function checkLegacy() {
   await ui.mockMouse.click(3, 1)
   const frame = await ui.waitForFrame((s) => s.includes('Latest observation fixture'))
   assert.match(frame, /RECENT SESSIONS[\s\S]*Recent session fixture[\s\S]*Feature +#2/)
-  assert.doesNotMatch(frame, /Focus Memory|Enter details|›/)
+  assert.doesNotMatch(frame, /Dashboard|▦|Enter details|›/)
   await ui.mockMouse.click(3, 1)
   await ui.flush()
   assert.match(ui.captureCharFrame(), /▶ Memory all 12 obs/)
@@ -657,6 +834,8 @@ try {
   }
   if (scenario === 'legacy') {
     await checkLegacy()
+  } else if (header) {
+    await checkHeader()
   } else if (states) {
     ui.resize(34, 18)
     await waitForFrame((s) => s.includes('all — obs') && s.includes('Queue —'))
@@ -775,6 +954,7 @@ try {
 } finally {
   held.resolve()
   await cleanup?.()
+  Bun.spawn = spawn
   ui.renderer.destroy()
   await server.stop(true)
   rmSync(process.env.XDG_CACHE_HOME ?? '', { recursive: true, force: true })

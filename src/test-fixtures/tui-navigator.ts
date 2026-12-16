@@ -3,6 +3,13 @@ import type { Context } from '@opencode/plugin/tui/context'
 export default {
   id: 'fixture-session',
   async setup(ctx: Context) {
+    // Never navigate to the clickable fixture unless this host resolves our fake opener.
+    if (
+      process.platform !== 'win32' &&
+      Bun.which(process.platform === 'darwin' ? 'open' : 'xdg-open') !== process.env.MEM_TUI_OPENER
+    ) {
+      throw new Error('Unsafe dashboard opener')
+    }
     const session = await ctx.client.session.create({
       location: { directory: process.cwd() },
       title: 'Sidebar fixture',

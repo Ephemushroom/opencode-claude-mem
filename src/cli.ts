@@ -18,6 +18,25 @@ import { renderSidebar } from './sidebar'
 import { resolveProjectName } from './project-name'
 
 const REFRESH_EVENTS = ['session.created', 'session.execution.succeeded'] as const
+const DASHBOARD = 'http://localhost:37777/'
+
+async function launchDashboard() {
+  let opener = ['xdg-open']
+  if (process.platform === 'darwin') {
+    opener = ['open']
+  } else if (process.platform === 'win32') {
+    opener = ['rundll32.exe', 'url.dll,FileProtocolHandler']
+  }
+  const child = Bun.spawn([...opener, DASHBOARD], {
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'ignore',
+  })
+  child.unref()
+  if ((await child.exited) !== 0) {
+    throw new Error('Dashboard opener failed')
+  }
+}
 
 interface SidebarState {
   collapsed: boolean
@@ -42,6 +61,34 @@ interface SidebarState {
 export default Plugin.define({
   id: 'claude-mem.tui',
   setup: async (ctx) => {
+    let disposed = false
+    const showDashboard = () => {
+      if (disposed) {
+        return
+      }
+      void launchDashboard().catch(() => {
+        if (!disposed) {
+          ctx.ui.toast.show({
+            title: 'Could not open dashboard',
+            message: DASHBOARD,
+            variant: 'warning',
+            duration: 8000,
+          })
+        }
+      })
+    }
+    ctx.keymap.layer(() => ({
+      mode: 'global',
+      commands: [
+        {
+          id: 'claude-mem.dashboard',
+          title: 'Show dashboard',
+          group: 'Memory',
+          palette: true,
+          run: showDashboard,
+        },
+      ],
+    }))
     const [solid, signals, core] = await Promise.all([
       import('@opentui/solid').catch(() => null),
       import('solid-js').catch(() => null),
@@ -57,7 +104,6 @@ export default Plugin.define({
       initial: { collapsed: true, view: emptyView(project) },
     })
 
-    let disposed = false
     let inFlight = false
     let refreshPending = false
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -166,7 +212,8 @@ export default Plugin.define({
 
     const disposeSlot = ctx.ui.slot({
       append: 'sidebar.content',
-      render: () => renderSidebar(ctx, solid, signals, core, state, onToggle, onSelect),
+      render: () =>
+        renderSidebar(ctx, solid, signals, core, state, onToggle, onSelect, showDashboard),
     })
 
     // Immediate refresh on session activity; the 5s poll covers the rest.

@@ -88,7 +88,7 @@ const badges: Artwork[] = [
     '8.0T',
     '9.0Q',
   ].map((label): Artwork => ({ kind: 'pill', label })),
-  ...['↑', '↓', 'Enter', 'Esc'].map((label): Artwork => ({ kind: 'key', label })),
+  ...['Dashboard', 'grid'].map((label): Artwork => ({ kind: 'key', label })),
 ]
 
 test('all badge and keycap runs have inset ink, centered fills and opaque corners', () => {
@@ -97,7 +97,7 @@ test('all badge and keycap runs have inset ink, centered fills and opaque corner
       const frame = render(art, cell)
       const shape = bounds(frame, 1)
       const ink = bounds(frame, 0)
-      const height = Math.round(cell.height * (art.kind === 'key' ? 0.64 : 0.68))
+      const height = Math.round(cell.height * (art.kind === 'key' ? 0.82 : 0.68))
       expect(shape.bottom - shape.top + 1).toBe(height)
       expect(Math.abs(shape.top + shape.bottom + 1 - cell.height)).toBeLessThanOrEqual(1)
       expect(ink.area, art.label).toBeGreaterThan(0)
@@ -127,7 +127,7 @@ test('curved letter and digit have distinct proportions and conserve ink when re
   expect(small.area / ring.area).toBeCloseTo((22 / 30) ** 2, 2)
 })
 
-test('the icon and Online are separated by clear pixels; arrows have independent caps', () => {
+test('the icon and Online are separated by clear pixels', () => {
   const frame = render(badges[0])
   const occupied = new Set<number>()
   for (let i = 0; i < frame.data.length; i += 4) {
@@ -138,10 +138,43 @@ test('the icon and Online are separated by clear pixels; arrows have independent
   const xs = [...occupied].toSorted((a, b) => a - b)
   const gaps = xs.slice(1).map((x, i) => x - xs[i] - 1)
   expect(Math.max(...gaps)).toBeGreaterThanOrEqual(5)
-  const up = render({ kind: 'key', label: '↑' })
-  const down = render({ kind: 'key', label: '↓' })
-  expect(up.data).not.toEqual(down.data)
-  expect(up.width - bounds(up, 1).right - 1 + bounds(down, 1).left).toBe(6)
+})
+
+test('Dashboard fits one rounded rectangle with the same four outlined panels in both sizes', () => {
+  for (const label of ['grid', 'Dashboard']) {
+    const frame = render({ kind: 'key', label })
+    const shape = bounds(frame, 1)
+    const ink = bounds(frame, 0)
+    expect(frame.width).toBe((label === 'grid' ? 3 : 14) * wez.width)
+    expect(shape.left).toBe(1)
+    expect(shape.right).toBe(frame.width - 2)
+    const at = (x: number, y: number, channel = 0) =>
+      frame.data[(y * frame.width + x) * 4 + channel]
+    // Nine-pixel corners, not a status pill or square. The grid's counters stay open.
+    expect(at(1, 4, 1)).toBe(0)
+    expect(at(10, 4, 1)).toBe(255)
+    for (const [x, y] of [
+      [5, 7],
+      [5, 20],
+      [19, 5],
+      [19, 17],
+    ]) {
+      expect(at(ink.left + x, ink.top + y)).toBe(0)
+    }
+    for (const [x, y] of [
+      [5, 12],
+      [5, 17],
+      [19, 8],
+      [19, 13],
+    ]) {
+      expect(at(ink.left + x, ink.top + y)).toBeGreaterThan(100)
+    }
+    if (label === 'Dashboard') {
+      expect(ink.area).toBeGreaterThan(1000)
+      expect(at(ink.right - 1, ink.top + 6)).toBeGreaterThan(100)
+      expect(at(ink.right - 7, ink.bottom - 7)).toBe(0)
+    }
+  }
 })
 
 test('one-column marks are distinct, antialiased and clear of both canvas edges', () => {

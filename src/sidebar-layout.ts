@@ -13,6 +13,7 @@ export interface Theme {
   info: ColorInput
   database?: ColorInput
   lavender?: ColorInput
+  dashboard?: ColorInput
   success: ColorInput
   warning: ColorInput
   error: ColorInput
@@ -40,7 +41,7 @@ const marks = {
 }
 export type Mark = keyof typeof marks
 export interface Artwork {
-  kind: 'icon' | 'pill' | 'key' | 'rule'
+  kind: 'icon' | 'pill' | 'key' | 'rule' | 'clear'
   align?: 'left' | 'center' | 'right'
   mark?: Mark
   label: string
@@ -52,14 +53,13 @@ export interface ViewNode {
   children?: readonly ViewNode[]
   text?: string
   artwork?: Artwork
-  choice?: Selection
-  clickable?: boolean
+  clickable?: 'row' | 'dashboard'
+  onPointer?: (state: 'idle' | 'hover' | 'pressed') => void
 }
 
 interface Controls {
   width: number
-  focused: boolean
-  focus: () => void
+  showDashboard: () => void
   select: (choice: Selection) => void
   measure?: (art: Artwork) => number | undefined
 }
@@ -81,28 +81,39 @@ function text(fg: ColorInput, value: string, props: ViewNode['props'] = {}): Vie
 }
 
 /** Finish a left click before changing the layout or putting a modal under the pointer. */
-function button(node: ViewNode, run?: () => void): ViewNode {
+function button(node: ViewNode, run?: () => void, style: ViewNode['clickable'] = 'row'): ViewNode {
   if (!run) {
     return node
   }
   let pressed = false
   const cancel = () => {
     pressed = false
+    node.onPointer?.('idle')
   }
-  node.clickable = true
+  node.clickable = style
   Object.assign(node.props, {
+    onMouseOver(event: MouseEvent) {
+      // A drag can pass over a sibling without a matching mouse-out on release.
+      if (!event.source) {
+        node.onPointer?.('hover')
+      }
+    },
     onMouseDown(event: MouseEvent) {
       pressed = event.button === 0
+      node.onPointer?.(pressed ? 'pressed' : 'hover')
     },
     onMouseDrag: cancel,
+    onMouseDragEnd: cancel,
     onMouseOut: cancel,
     onMouseUp(event: MouseEvent) {
-      const clicked = pressed && !event.isDragging && event.button === 0
-      cancel()
-      if (clicked) {
-        event.stopPropagation()
-        run()
+      if (!pressed || event.isDragging || event.button !== 0) {
+        cancel()
+        return
       }
+      pressed = false
+      node.onPointer?.('hover')
+      event.stopPropagation()
+      run()
     },
   })
   return node
@@ -137,7 +148,7 @@ function status(view: MemSidebarView, theme: Theme): [string, ColorInput, Mark] 
   return ['Online', theme.success, 'ok']
 }
 
-/** V1 uses the same lines without graphics, focus hints or inert detail controls. */
+/** V1 uses the same lines without graphics or inert detail controls. */
 export function buildMemNodes(
   view: MemSidebarView,
   theme: Theme,
@@ -166,18 +177,17 @@ export function buildMemNodes(
   }
   const icon = (mark: Mark, fg: ColorInput) =>
     decorate(text(fg, marks[mark], { width: 1 }), { kind: 'icon', mark, label: '' })
-  const badge = (label: string, fg = ink, mark?: Mark, pad = true, key = false) => {
+  const badge = (label: string, fg = ink, mark?: Mark, pad = true) => {
     const content = mark ? `${marks[mark]} ${label}` : label
     const value = pad ? ` ${content} ` : content
     return decorate(text(fg, value, { bg: theme.fill?.(fg), attributes: 1 }), {
-      kind: key ? 'key' : 'pill',
+      kind: 'pill',
       mark,
       label,
     })
   }
   const size = (node: ViewNode) => Number(node.props.width ?? Bun.stringWidth(node.text ?? ''))
-  const pillWidth = (label: string, mark?: Mark) =>
-    controls?.measure?.({ kind: 'pill', label, mark }) ?? 0
+  const pillWidth = (label: string) => controls?.measure?.({ kind: 'pill', label }) ?? 0
   // Repaint the entire previous slot, including its empty pixels. A text spacer
   // alone cannot cover a partial bitmap left behind by a terminal.
   const slot = (node: ViewNode, columns: number, align: Artwork['align']) => {
@@ -196,27 +206,69 @@ export function buildMemNodes(
     bar.props.width = columns
     return line(heading ? [text(muted, heading, { attributes: 1 }), bar] : [bar], { gap: 1 })
   }
-  const choice = (item: Selection, node: ViewNode) => {
-    node.choice = item
-    return button(node, controls && (() => controls.select(item)))
-  }
+  const choice = (item: Selection, node: ViewNode) =>
+    button(node, controls && (() => controls.select(item)))
 
-  const [state, tone, mark] = status(view, theme)
-  // formatCount gives at most four digits or a compact value such as 88.8M.
-  const compact = '88.8M'
-  const statusWidth = Math.max(
-    pillWidth('Capture off', 'bad'),
-    pillWidth(`Queue ${compact}`, 'busy')
-  )
-  const chip = slot(badge(state, tone, mark), statusWidth, 'right')
-  const header = [text(muted, collapsed ? '▶' : '▼'), text(ink, 'Memory', { attributes: 1 })]
-  if (collapsed && view.healthy) {
-    const count = `${view.scope === 'all' ? 'all ' : ''}${formatCount(view.observations)}`
-    header.push(title(count.length + 4 + 10 + size(chip) <= width ? `${count} obs` : count, muted))
-  } else {
-    header.push(space())
+  function header() {
+    const [state, tone, mark] = status(view, theme)
+    const left = [text(muted, collapsed ? '▶' : '▼'), text(ink, 'Memory', { attributes: 1 })]
+    const count =
+      collapsed && view.healthy
+        ? `${view.scope === 'all' ? 'all ' : ''}${formatCount(view.observations)}`
+        : ''
+    let chip = badge(state, tone, mark)
+    if (!controls) {
+      const summary = count.length + 14 + size(chip) <= width ? `${count} obs` : count
+      left.push(count ? title(summary, muted) : space(), chip)
+      return button(line(left, { gap: 1, marginTop: 1 }), toggle)
+    }
+
+    const launch = (mini: boolean) =>
+      decorate(
+        text(theme.dashboard ?? lavender, mini ? ' ▦ ' : ' ▦ Dashboard ↗ ', { attributes: 1 }),
+        { kind: 'key', label: mini ? 'grid' : 'Dashboard' }
+      )
+    // Budget one cell between each left item and at least one inert cell before
+    // the action. Never truncate the action, global scope, count or status at 34.
+    const room = width - size(left[0]) - size(left[1]) - 3
+    let action = launch(collapsed)
+    const available = (summary: string) =>
+      room - size(action) - (summary ? Bun.stringWidth(summary) + 1 : 0)
+    const fits = (summary: string) => size(chip) <= available(summary)
+    if (!chip.artwork && !fits(count ? `${count} obs` : '')) {
+      chip = badge(state, tone, mark, false)
+    }
+    if (!collapsed && !fits('')) {
+      action = launch(true)
+      chip = badge(state, tone, mark)
+    }
+    if (!chip.artwork && !fits(count)) {
+      chip = badge(state, tone, undefined, false)
+    }
+    const summary = count && fits(`${count} obs`) ? `${count} obs` : count
+    if (summary) {
+      left.push(title(summary, muted))
+    }
+    // As for the last metric, trim the pill's side bearings before its ink.
+    left.push(slot(chip, Math.min(size(chip), available(summary)), 'left'))
+    const gap = available(summary) - size(chip) + 1
+    const spacer = space()
+    if (gap > 0 && chip.artwork && action.artwork) {
+      // Erase the old right cap of a shrinking status or a retired full button
+      // without making the blank cells part of either mouse target.
+      spacer.artwork = { kind: 'clear', label: '' }
+      spacer.props = { width: gap }
+    }
+    return line(
+      [
+        button(line(left, { gap: 1, flexShrink: 1, minWidth: 0, overflow: 'hidden' }), toggle),
+        spacer,
+        button(line([action]), controls.showDashboard, 'dashboard'),
+      ],
+      { marginTop: 1 }
+    )
   }
-  const rows = [button(line([...header, chip], { gap: 1, marginTop: 1 }), toggle)]
+  const rows = [header()]
   if (collapsed) {
     return rows
   }
@@ -243,6 +295,8 @@ export function buildMemNodes(
     rows.push(rule('ALL PROJECTS'))
   }
   const values = [view.observations, view.summaries, view.sessions].map(formatCount)
+  // formatCount gives at most four digits or a compact value such as 88.8M.
+  const compact = '88.8M'
   const countWidth = pillWidth(compact)
   // Keep the full labels at 37 columns. The last slot needs no trailing gutter;
   // paintArt can trim the pill's side padding for a compact count like 88.8M.
@@ -331,26 +385,5 @@ export function buildMemNodes(
     all.push(icon('next', muted))
   }
   rows.push(rule(), choice({ kind: 'stats' }, line(all, { gap: 1 })))
-  if (controls?.focused) {
-    const key = (label: string) => badge(label, ink, undefined, false, true)
-    const arrows = line([key('↑'), key('↓')], { gap: controls.measure ? 0 : 1 })
-    rows.push(
-      line(
-        [
-          ...(hasRecent ? [line([arrows, text(muted, 'select')], { gap: 1 })] : []),
-          line([key('Enter'), text(muted, width < 36 ? 'open' : 'details')], { gap: 1 }),
-          line([key('Esc'), text(muted, 'exit')], { gap: 1 }),
-        ],
-        { justifyContent: 'space-between' }
-      )
-    )
-  } else if (controls) {
-    rows.push(
-      button(
-        line([text(muted, 'Click row for details'), space(), text(lavender, 'Focus Memory')]),
-        controls.focus
-      )
-    )
-  }
   return rows
 }

@@ -8,6 +8,7 @@ test.each([
   'inflight-toggle',
   'dispose',
   'geometry',
+  'header',
   'placements',
   'states',
   'legacy',

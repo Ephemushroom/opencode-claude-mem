@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-16
+
+### Changed
+
+- OpenCode 2: **Dashboard** now sits opposite **Memory** and its status in the header.
+  The button becomes a grid icon when folded or short on space and stays available offline.
+  It opens `http://localhost:37777/` in the default browser, as does **Ctrl+P → Memory →
+  Show dashboard**. This replaces **Focus Memory** and removes the sidebar footer and
+  keyboard focus mode. Click a row to inspect its details.
+
 ## [0.8.1] - 2026-12-16
 
 ### Fixed

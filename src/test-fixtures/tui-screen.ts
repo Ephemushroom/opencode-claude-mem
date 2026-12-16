@@ -1,6 +1,6 @@
+import { readFile, writeFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 
 const terminalFrame = z.object({
@@ -68,18 +68,19 @@ export async function driveSidebar(
   child: Child,
   evidence: string,
   offline: boolean,
-  kitty: boolean
+  kitty: boolean,
+  launches: string
 ): Promise<void> {
   const stream = frames(child)
   let ansi = ''
   let screen = ''
   const send = (input: string | { checkpoint: string }) =>
     child.stdin.write(`${JSON.stringify(input)}\n`)
-  const at = (target: string) => {
+  const at = (target: string, offset = 2) => {
     const rows = screen.split('\n')
     const row = rows.findIndex((s) => s.includes(target))
     assert.notEqual(row, -1, target)
-    return `${rows[row].indexOf(target) + 3};${row + 1}`
+    return `${rows[row].indexOf(target) + 1 + offset};${row + 1}`
   }
   const click = (target: string) => {
     const pos = at(target)
@@ -131,35 +132,56 @@ export async function driveSidebar(
   }
   const collapsed = () =>
     (offline ? /▶ Memory +! Offline/ : /▶ Memory 7 obs +● Online/).test(screen) &&
-    !/Worker offline|Latest observation fixture|All projects|Focus Memory|#829|RECENT/.test(screen)
+    !/Worker offline|Latest observation fixture|All projects|Show dashboard|#829|RECENT/.test(
+      screen
+    )
   const esc = '\u001b'
   const down = `${esc}[B`
-  try {
-    if (kitty) {
-      await wait('collapsed', () => screen.includes('▶ Memory 7 obs'))
-      await capture('collapsed')
-      await toggle(
-        'expanded',
-        () => screen.includes('Latest observation fixture') && screen.includes('Focus Memory')
-      )
-      await step('focused', click('Focus Memory'))
-      await capture('focused')
-      assert.match(screen, /select +details +exit/)
-      // OpenTUI may omit the alpha channel when the entire bitmap is opaque.
-      const commands = ansi.split(`${esc}_G`)
-      const images = commands.filter((cmd) => /^a=t,f=(24|32),s=\d+,v=44,/.test(cmd))
-      assert.ok(images.length >= 20, `Expected Kitty images, received ${images.length}`)
-      const placements = commands.filter((cmd) => cmd.startsWith('a=p,'))
-      assert.ok(placements.length >= 20, `Expected Kitty placements, received ${placements.length}`)
-      process.stdout.write(`Kitty: ${images.length} RGB/RGBA transmissions at 44px\n`)
-      assert.ok(!screen.includes('Discovery'), 'type is drawn in pixels')
-      await toggle(
-        'recollapsed',
-        () => screen.includes('▶ Memory') && !screen.includes('All projects')
-      )
+  const checkLaunches = async (count: number) => {
+    assert.equal(await readFile(launches, 'utf8'), 'http://localhost:37777/\n'.repeat(count))
+  }
+  const launch = async (folded: boolean) => {
+    if (process.platform === 'win32') {
       return
     }
-    await wait('collapsed', collapsed)
+    // The real 140-column host gives the slot 37 cells. Hit the center of the
+    // three-cell grid or the word in the full button, even with no text layer.
+    const pos = at('Memory', folded ? 33 : 27)
+    const name = folded ? 'compact' : 'dashboard'
+    const hover = await step(`${name}-hover`, `${esc}[<35;${pos}M`)
+    await capture(`${name}-hover`)
+    const held = await step(`${name}-held`, `${esc}[<0;${pos}M`)
+    await capture(`${name}-held`)
+    await checkLaunches(folded ? 1 : 0)
+    const released = await step(name, `${esc}[<0;${pos}m`)
+    await checkLaunches(folded ? 2 : 1)
+    assert.ok(screen.includes(folded ? '▶ Memory' : '▼ Memory'), 'Dashboard must not toggle')
+    assert.doesNotMatch(screen, /Show dashboard|Focus Memory|Could not open dashboard/)
+    if (!kitty) {
+      const [x, y] = pos.split(';').map((v) => Number(v) - 1)
+      const radius = folded ? 1 : 7
+      const changed = held.backgrounds[y].flatMap((bg, i) =>
+        bg === hover.backgrounds[y][i] ? [] : [i]
+      )
+      assert.deepEqual(
+        changed,
+        Array.from({ length: 2 * radius + 1 }, (_, i) => x - radius + i)
+      )
+      assert.deepEqual(released.backgrounds[y], hover.backgrounds[y])
+    }
+  }
+  try {
+    // The title mounts a frame after the sidebar and moves it down a row.
+    await wait(
+      'collapsed',
+      () =>
+        /^ +Sidebar fixture \d+ +\+/.test(screen) &&
+        (kitty
+          ? screen.includes('▶ Memory 7 obs') &&
+            !screen.includes('▦') &&
+            ansi.includes('s=51,v=44,')
+          : collapsed() && /▶ Memory .*▦/.test(screen))
+    )
     await capture('collapsed')
     await toggle(
       'expanded',
@@ -167,8 +189,38 @@ export async function driveSidebar(
         screen.includes('▼ Memory') &&
         (offline
           ? screen.includes('Worker offline') && screen.includes('Run npx claude-mem start')
-          : screen.includes('Latest observation fixture') && screen.includes('Focus Memory'))
+          : screen.includes('Latest observation fixture') && screen.includes('All projects'))
     )
+    if (!kitty) {
+      assert.match(screen, /▼ Memory +[●!] (?:Online|Offline) +▦ Dashboard ↗/)
+      assert.equal(screen.split('Dashboard').length, 2)
+      if (!offline) {
+        await step('draft', 'preserved-draft')
+        assert.ok(screen.includes('preserved-draft'), 'typing goes to composer')
+      }
+    }
+    await launch(false)
+    if (kitty) {
+      // OpenTUI may omit the alpha channel when the entire bitmap is opaque.
+      const commands = ansi.split(`${esc}_G`)
+      const images = commands.filter((cmd) => /^a=t,f=(24|32),s=\d+,v=44,/.test(cmd))
+      assert.ok(images.length >= 20, `Expected Kitty images, received ${images.length}`)
+      const placements = commands.filter((cmd) => cmd.startsWith('a=p,'))
+      assert.ok(placements.length >= 20, `Expected Kitty placements, received ${placements.length}`)
+      for (const width of [3, 14]) {
+        assert.ok(
+          placements.some((cmd) => cmd.includes(`,c=${width},r=1,x=0,y=0,w=${width * 17},h=44,`))
+        )
+      }
+      process.stdout.write(`Kitty: ${images.length} RGB/RGBA transmissions at 44px\n`)
+      assert.doesNotMatch(screen, /Discovery|Dashboard|▦/, 'badges and action are drawn in pixels')
+      await toggle(
+        'recollapsed',
+        () => screen.includes('▶ Memory') && !screen.includes('All projects')
+      )
+      await launch(true)
+      return
+    }
     if (offline) {
       assert.doesNotMatch(screen, /All projects|obs|RECENT|LATEST/)
     } else {
@@ -194,46 +246,31 @@ export async function driveSidebar(
       assert.ok(screen.includes('Detail scroll end marker'), 'wheel must reveal end of long detail')
       await step('dismissed', esc)
       assert.ok(!screen.includes('#2 Latest observation fixture'), 'Esc must dismiss detail')
-      assert.ok(screen.includes('Focus Memory'))
-      await step('draft', 'preserved-draft')
-      assert.ok(screen.includes('preserved-draft'), 'typing goes to composer')
-      const focused = await step('focused', click('Focus Memory'))
-      await capture('focused')
-      assert.match(screen, /↑ ↓ select.*Enter details.*Esc exit/)
-      const first = screen.split('\n').findIndex((s) => s.includes('Recent session fixture'))
-      const column = screen.split('\n')[first].indexOf('Recent session fixture')
-      const selected = focused.backgrounds[first][column]
-      assert.notEqual(selected, focused.backgrounds[first + 1][column], 'selection must be visible')
-      const moved = await step('down', down)
-      assert.equal(selected, moved.backgrounds[first + 1][column], 'highlight follows selection')
-      assert.notEqual(selected, moved.backgrounds[first][column])
-      await step('keyboard', `${esc}[A\r`)
-      assert.ok(screen.includes('Keyboard session detail'), 'Enter must open selected session')
+      assert.match(screen, /▼ Memory .*Dashboard ↗/)
+      assert.ok(screen.includes('preserved-draft'), 'Dashboard and details leave the draft alone')
+      await step('session', click('Recent session fixture'))
+      assert.ok(screen.includes('Clicked session detail'))
       await step('back', esc)
-      assert.ok(screen.includes('Esc exit'), 'Esc returns from modal to sidebar')
-      await step('stats', `${down.repeat(6)}\r`)
+      await step('stats', click('All projects'))
       await writeFile(join(evidence, 'stats.txt'), screen)
       assert.match(screen, /Observations: 12[\s\S]*Summaries: 2[\s\S]*Sessions: 3/)
       await step('exit', esc)
-      assert.ok(screen.includes('Esc exit'))
-      await step('resumed', esc)
-      assert.ok(screen.includes('Focus Memory') && !screen.includes('Esc exit'))
       await step('typed', '-resumed')
       assert.ok(screen.includes('preserved-draft-resumed'), 'Esc returns to original composer')
-      await step('palette', '\u0010')
-      await step('filter', 'memory')
-      await writeFile(join(evidence, 'palette.txt'), screen)
-      assert.doesNotMatch(screen, /No results found/)
-      await step('command', '\r')
-      assert.ok(screen.includes('Esc exit'), 'palette command must focus sidebar')
-      await step('other modal', '\u0010')
-      assert.ok(!screen.includes('Esc exit'), 'hide scoped bindings behind the host palette')
-      await step('host keys', down)
-      assert.ok(!screen.includes('Keyboard session detail'))
-      await step('dismiss palette', esc)
-      assert.ok(screen.includes('Esc exit'), 'host modal owns Esc while open')
     }
     await toggle('recollapsed', collapsed)
+    await launch(true)
+    await step('palette', '\u0010')
+    await step('filter', 'show dashboard')
+    await writeFile(join(evidence, 'palette.txt'), screen)
+    assert.match(screen, /Show dashboard/)
+    assert.doesNotMatch(screen, /Focus Memory|No results found/)
+    await step('command', process.platform === 'win32' ? esc : '\r')
+    assert.ok(collapsed())
+    await step('other modal', '\u0010')
+    await step('host keys', down)
+    assert.ok(!screen.includes('Clicked session detail'))
+    await step('dismiss palette', esc)
     if (!offline) {
       await step('restored', '-again')
       assert.ok(screen.includes('preserved-draft-resumed-again'), 'collapse restores composer')
