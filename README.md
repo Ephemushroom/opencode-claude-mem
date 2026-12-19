@@ -1,6 +1,6 @@
 # opencode-claude-mem
 
-The **Memory sidebar** for [OpenCode](https://opencode.ai), backed by
+The **Memory sidebar and Desktop panel** for [OpenCode](https://opencode.ai), backed by
 [Claude-Mem](https://github.com/thedotmack/claude-mem).
 
 ```text
@@ -28,7 +28,9 @@ One package brings claude-mem to OpenCode 2, installed and updated like any othe
   `work_state_read`, `dumb_search`, `get_tool_uses` and the six corpus tools, served straight
   from the Worker's HTTP API. No MCP server is needed.
 - **The Worker is started** when nothing answers on its port.
-- **The Memory sidebar**, below.
+- **The [Desktop panel](#desktop-memory-panel)** and the terminal sidebar run independently.
+
+### Terminal sidebar
 
 - Counts are for the current project, matching the Worker's own
   project filter: case-insensitive, merged projects included. They are read from the Worker's
@@ -56,9 +58,52 @@ One package brings claude-mem to OpenCode 2, installed and updated like any othe
 - Recent rows are fetched only while expanded; collapsed, it polls stats every 5s.
 - Read-only and fail-open: an offline Worker shows the offline state, never blocks the TUI.
 
-Sidebar verified on macOS with OpenCode **2.5.1** (built against `@opencode/plugin` 2.5.1,
+Sidebar verified on macOS with OpenCode **2.6.4** (built against `@opencode/plugin` 2.6.4,
 `@opentui/solid` 0.9.18). The Windows paths follow claude-mem's own launcher location but
 have not been run on Windows yet.
+
+### Desktop Memory panel
+
+Targets [OpenCode Desktop 2.6.4, GUI contract 1.22](https://opencode.ai/docs/build/plugins/gui).
+Use the same plugin package in the server's `opencode.json` (Setup steps 1–2). In **Settings →
+Extensions → Plugins**, enable **Memory** (`opencode-claude-mem`). It requests only `server-rpc`.
+From a session, choose **Memory** in the panel launcher or **Memory: Toggle project memories**
+in the command palette. No TUI registration, browser or separate capture plugin is required.
+
+- **中文**：从会话面板的 **+ → Memory** 或命令 **Memory：切换项目记忆** 打开。可切换最近记忆和会话摘要，
+  按标题、文件名、ID 和类型筛选已加载记录。点开记录后，**引用到草稿** 只在当前会话的光标处插入带来源的
+  可编辑文字，不会发送。输入法组字、存在选区或没有可用输入框时，请用 **复制引用**。
+- The panel starts in the side region. Compact mode shows three recent records without the
+  metrics; choose **Browse memories** to expand. Layout uses panel width and height, not
+  window width. Desktop owns tab placement; Memory neither rearranges other panels nor
+  requires a second plugin. Simultaneous or stacked panels depend on the host.
+- Worker connectivity, queue and capture are independent. Capture enabled means this
+  checkout has a registered capture integration, not that a specific record was saved.
+  A dash is unknown. **All-project totals** only changes the scope of counts. The 30-day
+  chart and today's count combine observations and summaries by server-local calendar day,
+  only when a full read-only project aggregate is available. They are never estimated from pages.
+- Filter **loaded records only** by title, ID, available filenames or observation type. The
+  index includes up to 512 characters per title and 32 paths per record. **Load more** fetches
+  another page (20 rows, maximum offset 10,000). Refresh returns to the newest page. While
+  visible the unfiltered first page refreshes every 15 seconds; filtering, pagination and
+  reading a detail pause automatic refresh. A disconnect marks old data and pauses insertion.
+- Select a record to read plain text and its available sources. Long details are marked
+  truncated (4,096 title and 64,000 body characters). **Insert in draft** inserts a quotation
+  with its source kind and ID at the current caret, never submits, executes, or writes memory.
+  If the composer cannot safely accept text, use **Copy reference**. Check quoted material
+  before sending it. A session, server or directory change invalidates the previous target.
+
+The server exposes `opencode-claude-mem.page({ sessionId, kind, offset })` and
+`opencode-claude-mem.detail({ sessionId, kind, id })`, where `kind` is `observation` or
+`summary`. These are plugin RPC methods, not model tools. The server checks session location
+before and after reads, resolves the project from its own location and checks every list and
+detail row against `project` or `merged_into_project` (SQLite `NOCASE`). Unverifiable rows are
+omitted; a guessed ID is never sufficient. The GUI has no Worker credentials or database access.
+
+For local development point the **server** plugin at the built package directory (`file:///…/opencode-claude-mem`),
+not `dist/server.js` or `dist/` alone. The `./gui-experimental` export resolves to
+`gui/plugin.toml`; both `dist/` and `gui/` must be present. For npm installs, update to
+0.8.3 or later for the Desktop panel. Avoid registering both local and npm copies.
 
 ## Setup (OpenCode 2)
 
@@ -75,7 +120,7 @@ have not been run on Windows yet.
    opencode plugin add @ephemushroom/opencode-claude-mem
    ```
 
-3. **Add the sidebar** to `~/.config/opencode/cli.json`:
+3. **For the terminal sidebar**, add the package to `~/.config/opencode/cli.json`:
 
    ```json
    { "plugins": ["@ephemushroom/opencode-claude-mem"] }
@@ -144,7 +189,7 @@ add this to `~/.claude-mem/settings.json` (it also applies to Claude Code's sess
 ### Verify
 
 ```bash
-opencode plugin list   # opencode-claude-mem  0.8.2  @ephemushroom/opencode-claude-mem
+opencode plugin list   # opencode-claude-mem  0.8.3  @ephemushroom/opencode-claude-mem
 ```
 
 Open a session: the sidebar shows `▶ Memory` with an `Online` badge, and new observations carry
@@ -201,6 +246,8 @@ bun install
 bun run build          # server part + sidebar adapters + TUI bridge + declarations
 bun test               # build first: export tests import dist artifacts
 bun run typecheck && bun run lint && bun run fmt:check
+bun src/test-fixtures/memory-runtime.ts        # isolated opencode serve: local package + GUI descriptor + RPC
+bun src/test-fixtures/memory-runtime.ts packed # same check through packed npm artifact
 bun src/test-fixtures/server-runtime.ts        # installed opencode: download, capture, tools
 bun src/test-fixtures/server-runtime.ts mcp    # options.mcp registers the MCP server
 bun src/test-fixtures/server-runtime.ts start  # no Worker: the launcher is run (macOS/Linux)
@@ -219,6 +266,11 @@ the installed `opencode` in an isolated home with a fake Worker and model. They 
 your config or memory database. The server check downloads the real `claude-mem` release. Set `MEM_TUI_EVIDENCE_DIR` to keep the captured
 collapsed, expanded, hover, held-button, detail-dialog and re-collapsed frames and the
 fake opener's URL log.
+
+`bun test` includes the actual GUI entry with mocked native services and the bundled server
+with an isolated Worker and SQLite fixture. `memory-runtime.ts` creates two sessions without
+sending prompts. Neither test replaces a native Desktop smoke test: check extension approval,
+panel rendering, language, caret insertion, reconnect, reload and coexistence in an isolated profile.
 
 The Bun build uses the checked-in `src/sidebar-masks.ts`. To regenerate it, see
 [`scripts/sidebar-masks.py`](scripts/sidebar-masks.py) for the pinned fonts and command.

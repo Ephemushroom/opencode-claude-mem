@@ -4,7 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.8.3] - 2026-12-19
+
+### Added
+
+- Native Memory panel for OpenCode Desktop 2.6.4 (contract 1.22), with Chinese and English
+  labels, compact view, project counts, optional 30-day activity, paged observations and
+  summaries, loaded-record filters, details and explicit draft insertion or copy.
+- Read-only `page` and `detail` plugin RPCs. Both validate session location and project or
+  merged-project membership independently of global count fallback. No new capture hooks.
 
 ## [0.8.2] - 2026-12-16
 

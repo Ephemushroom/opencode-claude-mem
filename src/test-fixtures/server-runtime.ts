@@ -31,12 +31,14 @@ const CLAUDE_MEM_VERSION = process.env.MEM_FIXTURE_CLAUDE_MEM_VERSION ?? '15.18.
 // OpenCode 2.3 offers plugin tools through Code Mode: one catalog entry per namespace,
 // called as `tools.<namespace>.<name>` inside the `execute` tool. Pinned tools are always
 // listed; the rest of a namespace is found through the catalog's search.
-const OWN_NAMESPACE = '- claude_mem (11 tools'
+// 2.6.4 shows a namespace description instead of a count, and a short description
+// instead of a full signature for unpinned official tools. Count each listing once.
+const OWN_NAMESPACE = /- claude_mem (?:\(11 tools|\/\/ claude-mem memory)/g
 const PINNED_TOOLS = ['save_memory', 'work_state_write', 'work_state_read'].map(
-  (name) => `tools.claude_mem.${name}(`
+  (name) => new RegExp(`tools\\.claude_mem\\.${name}\\(`, 'g')
 )
 const OFFICIAL_TOOLS = ['search', 'timeline', 'get_observations'].map(
-  (name) => `tools.claude_mem_${name}(`
+  (name) => new RegExp(`tools\\.claude_mem_${name}(?:\\(| //)`, 'g')
 )
 
 // Resolved: OpenCode reports the checkout by its real path (macOS /var is a symlink).
@@ -285,7 +287,7 @@ try {
       })
     await opencode([pkg.name])
     for (const tool of [OWN_NAMESPACE, ...PINNED_TOOLS]) {
-      assert.ok(firstRequest().includes(tool), `cold start must offer ${tool}`)
+      assert.equal(firstRequest().match(tool)?.length, 1, `cold start must offer ${tool} once`)
     }
     assert.deepEqual(posted('/api/work-state/entries')[0]?.body, {
       cwd: work,
@@ -312,8 +314,7 @@ try {
     const registryRequests = pkg.paths.length
     await opencode([pkg.name])
     for (const tool of [OWN_NAMESPACE, ...PINNED_TOOLS, ...OFFICIAL_TOOLS]) {
-      assert.ok(firstRequest().includes(tool), `warm start must offer ${tool}`)
-      assert.equal(firstRequest().split(tool).length, 2, `${tool} is offered once`)
+      assert.equal(firstRequest().match(tool)?.length, 1, `${tool} is offered once`)
     }
     assert.equal(posted('/api/sessions/init').length, 1, 'the prompt is recorded once')
     assert.equal(posted('/api/sessions/init')[0]?.body['cwd'], work)
@@ -343,7 +344,7 @@ try {
     const connected = /message="mcp connected" server=claude-mem tools=(\d+)/.exec(stderr)
     assert.ok(connected, stderr.slice(-3000))
     assert.ok(
-      !firstRequest().includes(OWN_NAMESPACE),
+      !firstRequest().match(OWN_NAMESPACE),
       'with MCP on, the memory tools come from the MCP server only'
     )
     process.stdout.write(
@@ -372,7 +373,7 @@ try {
     )
     assert.equal(posted('/api/sessions/init').length, 1, 'the prompt is recorded once')
     assert.equal(posted('/api/sessions/summarize').length, 1)
-    assert.ok(firstRequest().includes(OWN_NAMESPACE), 'this package still provides its tools')
+    assert.ok(firstRequest().match(OWN_NAMESPACE), 'this package still provides its tools')
     process.stdout.write(`${JSON.stringify({ passed: true, scenario, captures: 1 })}\n`)
   } else if (scenario === 'start') {
     // The launcher `npx claude-mem install` places; here it only records that it ran.

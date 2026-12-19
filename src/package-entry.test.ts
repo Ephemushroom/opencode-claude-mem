@@ -34,7 +34,7 @@ test('ships a server part under its own id, beside the sidebar', async () => {
   // Given the shipped manifest; when its exports are listed.
   const exports = Object.keys(manifest.exports)
   // Then the server entry sits beside the sidebar bridge and its legacy V2 alias.
-  expect(exports).toEqual(['./server', './tui', './cli'])
+  expect(exports).toEqual(['./server', './tui', './cli', './gui-experimental'])
   expect(manifest.exports['./cli'].import).toBe('./dist/cli.js')
   // And the server plugin does not take the official plugin's `claude-mem` id, which
   // `opencode.json` uses to disable that plugin.
@@ -42,4 +42,19 @@ test('ships a server part under its own id, beside the sidebar', async () => {
   const { default: plugin } = await import(entry.href)
   expect(plugin.id).toBe('opencode-claude-mem')
   expect(typeof plugin.setup).toBe('function')
+})
+
+test('ships the native Desktop manifest and only requests plugin RPC', async () => {
+  expect(manifest.files).toContain('gui')
+  expect(manifest.exports['./gui-experimental']).toBe('./gui/plugin.toml')
+  const config = Bun.TOML.parse(await Bun.file(manifest.exports['./gui-experimental']).text())
+  expect(config).toMatchObject({
+    id: 'opencode-claude-mem',
+    entry: 'init.ts',
+    contract: '1.22',
+    capabilities: ['server-rpc'],
+  })
+  const entry = await Bun.file('gui/init.ts').text()
+  expect(entry).toContain('plugin.defineWindow(')
+  expect(entry).not.toContain('@opencode/plugin/gui')
 })

@@ -141,10 +141,11 @@ export function emptyView(project: string, capture: CaptureStatus | null = null)
 export async function readMemView(
   project: string,
   collapsed: boolean,
-  directory = ''
+  directory = '',
+  signal?: AbortSignal
 ): Promise<MemSidebarView> {
   const [stats, counts] = await Promise.all([
-    WorkerClient.getStats(),
+    WorkerClient.getStats(signal),
     WorkerClient.getProjectCounts(project),
   ])
   const capture = directory ? readCaptureStatus(directory) : null

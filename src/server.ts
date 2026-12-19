@@ -23,6 +23,7 @@ import type { Plugin } from '@opencode/plugin'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
+import { registerMemoryRpc } from './memory-rpc'
 import { syncOfficial } from './official-sync'
 
 const MCP_SERVER_NAME = 'claude-mem'
@@ -275,7 +276,15 @@ const plugin: Plugin.Plugin = {
     if (typeof directory !== 'string' || directory === '') {
       return
     }
-    const status = captureStatusWriter(directory)
+    const writer = captureStatusWriter(directory)
+    let captureState: 'on' | 'off' | 'unknown' = 'unknown'
+    const status: CaptureStatusWriter = {
+      clear: writer.clear,
+      write(value) {
+        captureState = value.state === 'ok' ? 'on' : 'off'
+        writer.write(value)
+      },
+    }
     const cleanups: Cleanup[] = []
     let disposed = false
     let wake: (() => void) | undefined = undefined
@@ -305,6 +314,10 @@ const plugin: Plugin.Plugin = {
       }
     }
 
+    // Never put RPC support on the critical path for registering tools or capture.
+    const desktop = registerMemoryRpc(ctx, () => captureState)
+      .then((rpc) => keep(() => rpc.dispose()))
+      .catch(() => {})
     try {
       // The official OpenCode plugin and these tools address the Worker by host and port.
       // With an explicit URL they would write to another store than the one configured.
@@ -361,7 +374,7 @@ const plugin: Plugin.Plugin = {
           finished = await attempt(false)
         }
       })()
-      await Promise.race([capture, Bun.sleep(SETUP_WAIT_MS)])
+      await Promise.race([Promise.all([capture, desktop]), Bun.sleep(SETUP_WAIT_MS)])
     } catch (error) {
       // Never throw into the host: it would drop this plugin's tools along with the error.
       problem(reason(error))

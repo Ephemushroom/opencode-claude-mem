@@ -1,10 +1,11 @@
 {
   "name": "@ephemushroom/opencode-claude-mem",
-  "version": "0.8.2",
-  "description": "Claude-Mem for OpenCode: capture through the official claude-mem plugin, memory tools and the Memory sidebar in one package",
+  "version": "0.8.3",
+  "description": "Claude-Mem for OpenCode: official capture, memory tools, TUI sidebar and Desktop Memory panel",
   "type": "module",
   "files": [
     "dist",
+    "gui",
     "LICENSE.fonts"
   ],
   "exports": {
@@ -19,16 +20,17 @@
     "./cli": {
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js"
-    }
+    },
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {
     "build": "bun build src/server.ts --outfile dist/server.js --target bun --format esm && bun build src/tui.ts --outfile dist/tui.js --target bun --format esm --external @opentui/solid --external solid-js && bun build src/cli.ts --outfile dist/cli.js --target bun --format esm --external @opentui/solid --external @opentui/core --external solid-js && bun src/build-tui-bridge.ts && tsc -p tsconfig.build.json --emitDeclarationOnly",
     "dev": "tsc --watch",
     "clean": "rm -rf dist",
     "lint": "oxlint",
-    "fmt": "oxfmt --write src/",
-    "fmt:check": "oxfmt --check src/",
-    "typecheck": "tsc --noEmit",
+    "fmt": "oxfmt --write src/ gui/",
+    "fmt:check": "oxfmt --check src/ gui/",
+    "typecheck": "tsc --noEmit && tsc -p gui --noEmit",
     "prepublishOnly": "bun run clean && bun run build"
   },
   "keywords": [
@@ -55,8 +57,8 @@
     "@opentui/solid": "0.9.18"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.1",
-    "@opencode/theme": "2.5.1",
+    "@opencode/plugin": "2.6.4",
+    "@opencode/theme": "2.6.4",
     "@opentui/core": "0.9.18",
     "@types/bun": "latest",
     "oxfmt": "^0.33.0",

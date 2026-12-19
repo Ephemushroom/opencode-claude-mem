@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "opencode-claude-mem"
+name = "Memory"
+version = "0.8.3"
+contract = "1.22"
+entry = "init.ts"
+description = "浏览项目记忆与会话摘要 · Browse project memories and session summaries"
+capabilities = ["server-rpc"]
