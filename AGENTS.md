@@ -1,6 +1,6 @@
 # AGENTS.md — opencode-claude-mem
 
-Claude-Mem for OpenCode 2 in one package: a **server part** and the **Memory sidebar**.
+Claude-Mem for OpenCode 2 in one package: a **server part**, **TUI sidebar** and **Desktop panel**.
 
 The server part carries no capture code of its own. It downloads the official claude-mem
 OpenCode plugin (`claude-mem/dist/opencode-plugin/index.js`) at the running Worker's version
@@ -13,9 +13,11 @@ Worker and reports its state to the sidebar.
 
 - **Runtime**: Bun · **Language**: TypeScript (strict) · **Package manager**: Bun (`bun.lock`)
 - **SDK**: `@opencode/plugin` / `@opencode/theme` pinned to the installed OpenCode release
-  (currently `2.5.1`); `@opentui/solid` and `@opentui/core` match its peer range (`0.9.18`).
+  (currently `2.6.4`); `@opentui/solid` and `@opentui/core` match its peer range (`0.9.18`).
 - **Entry points**:
   - `src/server.ts` — OpenCode **V2** server plugin at `./server` (id `opencode-claude-mem`)
+  - `src/memory-rpc.ts` — Desktop's read-only, session-location and project-checked RPCs
+  - `gui/plugin.toml` → `gui/init.ts` — native `./gui-experimental` window half, contract 1.22
   - `src/official-sync.ts` — downloads and verifies the official plugin and MCP server
   - `src/worker-tools.ts` — memory tools served from the Worker's HTTP API
   - `src/worker-start.ts` — starts the Worker through claude-mem's launcher
@@ -36,6 +38,8 @@ bun test             # build first: export tests load dist artifacts
 bun run typecheck
 bun run lint         # oxlint, 0 errors required
 bun run fmt:check    # oxfmt
+bun src/test-fixtures/memory-runtime.ts        # isolated opencode serve + local package + read RPCs
+bun src/test-fixtures/memory-runtime.ts packed # same via packed package
 bun src/test-fixtures/server-runtime.ts       # installed `opencode`: download, capture, tools
 bun src/test-fixtures/server-runtime.ts mcp   # options.mcp registers claude-mem's MCP server
 bun src/test-fixtures/server-runtime.ts start # no Worker: the launcher is run (macOS/Linux)
@@ -111,6 +115,17 @@ bun src/test-fixtures/tui-runtime.ts offline  # offline state renders and toggle
   `BUN_BE_BUN=1`. An existing `claude-mem` MCP entry is left alone.
 - Not ported on purpose: `smart_search` / `smart_unfold` / `smart_outline` (tree-sitter code
   outline, unrelated to memory), `important_workflow`, `session_start_context`.
+
+## Desktop Architecture
+
+- Ship `gui/` beside `dist/`. The host loads TypeScript directly; `bun run typecheck` checks
+  it separately against the matching GUI SDK. Exercise `gui/init.ts` through `gui-driver.mjs`.
+- Keep Worker access server-side. Verify `ctx.session.get` against `ctx.location` and check
+  each row's own project or merge target before projecting it. Never infer access from an ID,
+  counts or a client-supplied project. Show trends only for a complete database aggregate.
+- Keep `server-rpc` as the only GUI capability. Bind responses and draft actions to the same
+  window, server, directory and session. Use `Composer.InsertText` only on explicit press
+  with a collapsed caret; keep copy explicit. Leave capture, submission and focus to the host.
 
 ## Sidebar Architecture
 

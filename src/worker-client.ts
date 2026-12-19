@@ -182,7 +182,60 @@ export function resolveDatabasePath(
 }
 
 function readCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+// Unlike a paged feed, a single aggregate over *both* tables covers the whole interval.
+// Legacy Workers stored epoch seconds. Do not silently turn bad timestamps into empty days.
+const ACTIVITY_SQL = `WITH entries(at) AS (
+  SELECT created_at_epoch FROM observations
+    WHERE project = ?1 COLLATE NOCASE OR merged_into_project = ?1 COLLATE NOCASE
+  UNION ALL
+  SELECT created_at_epoch FROM session_summaries
+    WHERE project = ?1 COLLATE NOCASE OR merged_into_project = ?1 COLLATE NOCASE
+), instants(ms) AS (
+  SELECT CASE WHEN typeof(at) IN ('integer', 'real') AND at > 0
+    THEN CASE WHEN at < 100000000000 THEN at * 1000 ELSE at END END FROM entries
+)
+SELECT CASE ${Array.from({ length: 30 }, (_, i) => `WHEN ms < ?${i + 3} THEN ${i}`).join(' ')} END AS day, COUNT(*) AS n
+  FROM instants WHERE ms IS NULL OR ms >= ?2 GROUP BY day`
+
+export async function readProjectActivity(
+  path: string,
+  project: string,
+  now = new Date()
+): Promise<number[] | null> {
+  if (!existsSync(path)) {
+    return null
+  }
+  try {
+    // Use one clock for the cutoffs and buckets, even if the host and SQLite use
+    // different time zones. Calendar boundaries also handle 23/25-hour days.
+    const starts = Array.from({ length: 31 }, (_, i) =>
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29 + i).getTime()
+    )
+    const days = Array<number>(30).fill(0)
+    const { Database } = await import('bun:sqlite')
+    const db = new Database(path, { readonly: true })
+    try {
+      const rows = db.query(ACTIVITY_SQL).all(project, ...starts)
+      for (const row of rows) {
+        if (!isRecord(row) || typeof row.day !== 'number' || days[row.day] === undefined) {
+          return null
+        }
+        const count = readCount(row.n)
+        if (count === null) {
+          return null
+        }
+        days[row.day] = count
+      }
+      return days
+    } finally {
+      db.close()
+    }
+  } catch {
+    return null
+  }
 }
 
 /** Read-only per-project counts; null on a missing, locked or unexpected database. */
@@ -261,13 +314,13 @@ export class WorkerClient {
     homedir()
   )
 
-  private static get(path: string): Promise<Response> {
+  private static get(path: string, signal?: AbortSignal): Promise<Response> {
     if (!this.SUPPORTED) {
       return Promise.reject(new Error('CLAUDE_MEM_WORKER_URL is not supported'))
     }
-    // Headers are read per request, so a token set later is picked up. A redirect is an
-    // error: it would carry the token to another origin.
+    // Pick up rotated tokens and never forward them across redirects.
     return fetch(`${this.BASE_URL}${path}`, {
+      signal,
       headers: workerHeaders(this.BASE_URL),
       redirect: 'error',
     })
@@ -284,18 +337,51 @@ export class WorkerClient {
       : Promise.resolve(null)
   }
 
+  static getProjectActivity(project: string): Promise<number[] | null> {
+    return this.DATABASE_PATH && this.SUPPORTED
+      ? readProjectActivity(this.DATABASE_PATH, project)
+      : Promise.resolve(null)
+  }
+
+  static async getPage(
+    kind: 'summary' | 'observation',
+    project: string,
+    offset: number,
+    limit: number,
+    signal: AbortSignal
+  ): Promise<JsonRecord | null> {
+    try {
+      const path = kind === 'observation' ? 'observations' : 'summaries'
+      const query = new URLSearchParams({ project, offset: String(offset), limit: String(limit) })
+      const response = await this.get(`/api/${path}?${query}`, signal)
+      const payload: unknown = response.ok ? await response.json() : null
+      return isRecord(payload) ? payload : null
+    } catch {
+      return null
+    }
+  }
+
+  static async reachable(signal: AbortSignal): Promise<boolean> {
+    try {
+      const response = await this.get('/api/health', signal)
+      return response.ok
+    } catch {
+      return false
+    }
+  }
+
   /**
    * Fetch worker + database stats plus processing status for the sidebar view.
    * Combines GET /api/stats and GET /api/processing-status; null when offline.
    */
-  static async getStats(): Promise<{
+  static async getStats(signal?: AbortSignal): Promise<{
     database?: { observations?: number; sessions?: number; summaries?: number }
     processing?: { isProcessing?: boolean; queueDepth?: number }
   } | null> {
     try {
       const [statsRes, processingRes] = await Promise.all([
-        this.get(`/api/stats`),
-        this.get(`/api/processing-status`),
+        this.get(`/api/stats`, signal),
+        this.get(`/api/processing-status`, signal).catch(() => null),
       ])
       if (!statsRes.ok) {
         return null
@@ -303,8 +389,11 @@ export class WorkerClient {
       const stats = (await statsRes.json()) as {
         database?: { observations?: number; sessions?: number; summaries?: number }
       }
-      const processing = processingRes.ok
-        ? ((await processingRes.json()) as { isProcessing?: boolean; queueDepth?: number })
+      const processing = processingRes?.ok
+        ? ((await processingRes.json().catch(() => undefined)) as {
+            isProcessing?: boolean
+            queueDepth?: number
+          })
         : undefined
       return { database: stats.database, processing }
     } catch {
@@ -377,11 +466,12 @@ export class WorkerClient {
    */
   static async getDetail(
     kind: 'summary' | 'observation',
-    id: number
+    id: number,
+    signal?: AbortSignal
   ): Promise<Record<string, unknown> | null> {
     try {
       const path = kind === 'observation' ? 'observation' : 'session'
-      const response = await this.get(`/api/${path}/${id}`)
+      const response = await this.get(`/api/${path}/${id}`, signal)
       if (!response.ok) {
         return null
       }
