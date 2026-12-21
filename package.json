@@ -1,6 +1,6 @@
 {
   "name": "@ephemushroom/opencode-claude-mem",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "description": "Claude-Mem for OpenCode: official capture, memory tools, TUI sidebar and Desktop Memory panel",
   "type": "module",
   "files": [

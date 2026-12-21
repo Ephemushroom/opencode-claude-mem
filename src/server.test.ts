@@ -187,7 +187,10 @@ describe('attemptCapture', () => {
       workerVersion = '9.9.10'
       const offline = session('standalone-offline', false, 0, 'active')
       expect(await attemptCapture(offline.capture, false)).toBe(true)
-      expect(readCaptureStatus(offline.directory)).toEqual({ state: 'ok', message: '' })
+      expect(readCaptureStatus(offline.directory)).toEqual({
+        state: 'ok',
+        message: 'standalone capture · session memory policy unavailable',
+      })
     } finally {
       workerVersion = '9.9.9'
       rmSync(standalone, { recursive: true, force: true })
@@ -227,6 +230,21 @@ describe('attemptCapture', () => {
     const { capture } = session('configured-elsewhere', false, 0, 'active')
     const before = officialSetups()
     expect(await attemptCapture(capture, false)).toBe(true)
+    expect(officialSetups()).toBe(before)
+  })
+
+  test('reports standalone ownership through a failed MCP registration and retry', async () => {
+    workerVersion = '9.9.9'
+    const { capture, directory } = session('standalone-mcp', true, 1, 'active')
+    const before = officialSetups()
+    expect(await attemptCapture(capture, false)).toBe(false)
+    expect(readCaptureStatus(directory)?.message).toContain('standalone capture')
+    expect(readCaptureStatus(directory)?.message).toContain('MCP server not registered')
+    expect(await attemptCapture(capture, false)).toBe(true)
+    expect(readCaptureStatus(directory)).toEqual({
+      state: 'ok',
+      message: 'standalone capture · session memory policy unavailable',
+    })
     expect(officialSetups()).toBe(before)
   })
 

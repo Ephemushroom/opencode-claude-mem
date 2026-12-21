@@ -12,6 +12,7 @@ import {
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { runtimeConfig } from './runtime-config'
 import { serveRuntimePackage } from './runtime-package'
 import { statusKey } from '../capture-status'
@@ -22,6 +23,7 @@ import { tmpdir } from 'node:os'
 // downloaded through the fixture registry. Nothing here touches the user's config, cache
 // or memory database. Scenarios:
 //   (default)  cold start downloads the official files; the warm start captures with them
+//   policy     synthetic same-process resolver, real official capture and context hooks
 //   mcp        `options.mcp` registers claude-mem's MCP server instead of the tools
 //   start      no Worker on the port: the launcher is run and the Worker is awaited
 //   standalone the official plugin also sits in plugins/claude-mem.js: it is not loaded twice
@@ -169,6 +171,9 @@ async function handle(request: Request): Promise<Response> {
     const value: unknown = await request.json().catch(() => ({}))
     assert.ok(value && typeof value === 'object')
     run.posts.push({ path: url.pathname, body: Object.fromEntries(Object.entries(value)) })
+    if (url.pathname === '/api/context/semantic') {
+      return Response.json({ context: 'fixture-semantic-memory' })
+    }
     if (url.pathname === '/api/work-state/entries') {
       return new Response('Saved to "fixture". Still open: ship')
     }
@@ -215,7 +220,11 @@ if (scenario === 'start') {
 }
 await writeFile(
   join(root, '.claude-mem', 'settings.json'),
-  JSON.stringify({ CLAUDE_MEM_WORKER_HOST: '127.0.0.1', CLAUDE_MEM_WORKER_PORT: String(port) })
+  JSON.stringify({
+    CLAUDE_MEM_WORKER_HOST: '127.0.0.1',
+    CLAUDE_MEM_WORKER_PORT: String(port),
+    CLAUDE_MEM_SEMANTIC_INJECT: String(scenario === 'policy'),
+  })
 )
 
 async function opencode(plugins: Parameters<typeof runtimeConfig>[1]): Promise<string> {
@@ -338,6 +347,88 @@ try {
     process.stdout.write(
       `${JSON.stringify({ passed: true, scenario, claudeMem: CLAUDE_MEM_VERSION, cold, warm: { observations: posted('/api/sessions/observations').length, injected: run.injected } })}\n`
     )
+  } else if (scenario === 'policy') {
+    // Warm the verified release before testing the first prompt in each policy mode.
+    beforeFirstReply = () =>
+      waitFor('capture', async () => {
+        const { state } = await status()
+        return state === 'ok'
+      })
+    await opencode([pkg.name])
+    const policy = join(root, 'policy')
+    const narrowed = join(root, 'narrowed')
+    await mkdir(policy)
+    await writeFile(
+      join(policy, 'server.js'),
+      `export default { id: 'fixture-policy', setup(ctx) {
+        let calls = 0
+        const key = Symbol.for('opencode.session-memory-policy.v1')
+        const registry = globalThis[key] ??= new Set()
+        async function resolve(info) {
+          if (arguments.length !== 1 || !info?.id || info.location?.directory !== ctx.location.directory) return
+          calls++
+          if (ctx.options.mode === 'narrow') {
+            return await Bun.file(${JSON.stringify(narrowed)}).exists() ? 'read-only' : 'inherit'
+          }
+          return ctx.options.mode
+        }
+        registry.add(resolve)
+        return async () => {
+          registry.delete(resolve)
+          await Bun.write(${JSON.stringify(join(root, 'seen-'))} + ctx.options.mode, String(calls))
+        }
+      } }`
+    )
+    const results = []
+    for (const mode of ['inherit', 'read-only', 'isolated', 'narrow']) {
+      const producer = { package: pathToFileURL(policy).href, options: { mode } }
+      if (mode === 'narrow') {
+        // The prompt already primed upstream state. Narrow the same session before tools
+        // and completion: the summary would now fire even without another captured hook.
+        beforeFirstReply = () => writeFile(narrowed, '1')
+      }
+      // Exercise both setup orders; this must not depend on the producer installing first.
+      // eslint-disable-next-line no-await-in-loop
+      await opencode(mode === 'isolated' ? [producer, pkg.name] : [pkg.name, producer])
+      // eslint-disable-next-line no-await-in-loop
+      const calls = Number(await readFile(join(root, `seen-${mode}`), 'utf8'))
+      assert.ok(calls > 1, `${mode}: consulted producer on real sessions`)
+      for (const tool of [OWN_NAMESPACE, ...PINNED_TOOLS, ...OFFICIAL_TOOLS]) {
+        assert.equal(firstRequest().match(tool)?.length, 1, `${mode}: ${tool} offered once`)
+      }
+      assert.equal(posted('/api/memory/save').length, 1, `${mode}: explicit save`)
+      assert.equal(posted('/api/work-state/entries').length, 1, `${mode}: explicit work state`)
+      const inject = run.gets.filter((path) => path === '/api/context/inject').length
+      assert.equal(inject, Number(mode !== 'isolated'), `${mode}: startup lookup`)
+      assert.equal(run.injected, mode !== 'isolated', `${mode}: startup context`)
+      const automatic = run.posts
+        .map((post) => post.path)
+        .filter((path) => path !== '/api/memory/save' && path !== '/api/work-state/entries')
+      if (mode === 'inherit' || mode === 'narrow') {
+        assert.equal(posted('/api/sessions/init').length, 1)
+        assert.equal(posted('/api/sessions/observations').length, mode === 'inherit' ? 5 : 0)
+        assert.equal(posted('/api/sessions/summarize').length, mode === 'inherit' ? 1 : 0)
+        if (CLAUDE_MEM_VERSION === '17.16.1') {
+          assert.equal(posted('/api/context/semantic').length, 1)
+          assert.ok(firstRequest().includes('fixture-semantic-memory'))
+        }
+        if (mode === 'narrow') {
+          for (const request of run.requests.slice(1)) {
+            assert.ok(request.includes('fixture-runtime-memory'))
+            assert.ok(!request.includes('fixture-semantic-memory'))
+          }
+        }
+      } else {
+        assert.deepEqual(automatic, [], `${mode}: no priming, capture or summaries`)
+        assert.ok(!run.requests.some((text) => text.includes('fixture-semantic-memory')))
+      }
+      // eslint-disable-next-line no-await-in-loop
+      assert.deepEqual(await status(), {}, `${mode}: clean shutdown`)
+      results.push({ mode, calls, inject, automatic: automatic.length })
+    }
+    process.stdout.write(
+      `${JSON.stringify({ passed: true, scenario, claudeMem: CLAUDE_MEM_VERSION, results })}\n`
+    )
   } else if (scenario === 'mcp') {
     beforeFirstReply = () => waitFor('the official files', () => existsSync(officialPlugin))
     const stderr = await opencode([{ package: pkg.name, options: { mcp: true } }])
@@ -360,8 +451,8 @@ try {
     // The host lists its plugins only after setup, so give this package time to see it.
     beforeFirstReply = () =>
       waitFor('the standalone plugin to be confirmed', async () => {
-        const { state } = await status()
-        return state === 'ok'
+        const { state, message } = await status()
+        return state === 'ok' && Boolean(message?.includes('standalone capture'))
       })
     await opencode([pkg.name])
     assert.deepEqual(

@@ -15,6 +15,7 @@
  * (all of its tools, in a separate process) instead of this plugin's own tools.
  */
 import { type CaptureStatusWriter, captureStatusWriter } from './capture-status'
+import { type PolicyHost, officialContext } from './session-memory-policy'
 import { TOOL_NAMESPACE, createWorkerTools } from './worker-tools'
 import { dirname, join } from 'node:path'
 import { ensureWorker, workerState } from './worker-start'
@@ -28,6 +29,7 @@ import { syncOfficial } from './official-sync'
 
 const MCP_SERVER_NAME = 'claude-mem'
 const OFFICIAL_PLUGIN_ID = 'claude-mem'
+const STANDALONE_NOTICE = 'standalone capture · session memory policy unavailable'
 // The host lists plugins only once all of them are set up, this one included, so a
 // standalone copy can be confirmed a moment after `setup` returns at the earliest.
 const HOST_LIST_POLL_MS = 250
@@ -47,7 +49,7 @@ const WORKER_PROBLEMS = {
 type Cleanup = () => Promise<void> | void
 
 /** What a capture pass needs from the host; `Plugin.Context` satisfies it. */
-export interface CaptureContext {
+export interface CaptureContext extends PolicyHost {
   readonly mcp: Pick<Plugin.Context['mcp'], 'transform'>
   /** The host's plugins for this checkout; its result is read defensively. */
   readonly plugin: { readonly list: () => Promise<unknown> }
@@ -86,6 +88,7 @@ export interface CaptureSession {
   readonly disposed: () => boolean
   /** Something records this checkout's sessions: the copy loaded here, or a standalone one the host confirmed. */
   capturing: boolean
+  standalone?: boolean
   mcpRegistered: boolean
 }
 
@@ -149,7 +152,7 @@ async function loadOfficialPlugin(
   if (disposed()) {
     return null
   }
-  const cleanup = await setup(ctx)
+  const cleanup = await setup.call(module.default, officialContext(ctx, disposed))
   return typeof cleanup === 'function' ? (cleanup as Cleanup) : () => {}
 }
 
@@ -163,11 +166,14 @@ async function loadOfficialPlugin(
  */
 export async function attemptCapture(session: CaptureSession, first: boolean): Promise<boolean> {
   const { directory } = session
+  const notice = () => (session.standalone ? STANDALONE_NOTICE : '')
   const unfinished = (message: string): false => {
     if (!session.disposed()) {
       session.status.write({
         state: session.capturing ? 'ok' : 'problem',
-        message: session.capturing ? message : `capture off · ${message}`,
+        message: session.capturing
+          ? [notice(), message].filter(Boolean).join(' · ')
+          : `capture off · ${message}`,
       })
     }
     return false
@@ -194,6 +200,7 @@ export async function attemptCapture(session: CaptureSession, first: boolean): P
     }
     if (standalone === 'active') {
       session.capturing = true
+      session.standalone = true
     } else if (fileFound && standalone !== 'failed') {
       // Present but not confirmed as running: claiming capture could be wrong, and loading
       // a copy here could double it. A copy the host reports as failed is replaced below.
@@ -207,7 +214,7 @@ export async function attemptCapture(session: CaptureSession, first: boolean): P
   }
   if (session.capturing && (!session.useMcp || session.mcpRegistered)) {
     // A standalone copy captures and nothing else is asked for: no files are needed.
-    session.status.write({ state: 'ok', message: '' })
+    session.status.write({ state: 'ok', message: notice() })
     return true
   }
   // The official plugin must match the Worker's API: no version, no guess.
@@ -263,7 +270,7 @@ export async function attemptCapture(session: CaptureSession, first: boolean): P
   }
 
   if (!session.disposed()) {
-    session.status.write({ state: 'ok', message: '' })
+    session.status.write({ state: 'ok', message: notice() })
   }
   return true
 }
