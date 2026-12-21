@@ -28,6 +28,8 @@ One package brings claude-mem to OpenCode 2, installed and updated like any othe
   `work_state_read`, `dumb_search`, `get_tool_uses` and the six corpus tools, served straight
   from the Worker's HTTP API. No MCP server is needed.
 - **The Worker is started** when nothing answers on its port.
+- **[Session memory policy](#session-memory-policy-optional)** (0.9.0+) lets a cooperating
+  plugin keep automatic subagent activity out of long-term memory without changing explicit tools.
 - **The [Desktop panel](#desktop-memory-panel)** and the terminal sidebar run independently.
 
 ### Terminal sidebar
@@ -126,17 +128,19 @@ not `dist/server.js` or `dist/` alone. The `./gui-experimental` export resolves 
    { "plugins": ["@ephemushroom/opencode-claude-mem"] }
    ```
 
-Restart OpenCode. The first start downloads the official files (about 10 MB) in the
+Run `/reload` in OpenCode. The first start downloads the official files (about 10 MB) in the
 background; the memory tools work at once, and capture begins when the download finishes.
 
 ### Updating
 
 ```bash
-opencode plugin update     # this package: server part and sidebar
+opencode plugin update @ephemushroom/opencode-claude-mem
 ```
 
-OpenCode does not update plugins by itself. The official claude-mem files need no command:
-after a Worker upgrade, the next OpenCode start fetches the matching version.
+The bare package name above is updated manually. Use `@ephemushroom/opencode-claude-mem@latest`
+instead if you want [automatic package updates](https://opencode.ai/docs/plugins#manage).
+The Worker updates separately. After a Worker upgrade, the next plugin setup fetches the
+matching official capture files; do not install a second copy.
 
 ### Options
 
@@ -162,6 +166,50 @@ claude-mem's settings apply as usual (its `settings.json`, in `~/.claude-mem` or
 - `CLAUDE_MEM_WORK_STATE_ENABLED=false` removes the two work-state tools.
 - `CLAUDE_MEM_WORKER_URL` is not supported: the official OpenCode plugin addresses the
   Worker by host and port only, so the sidebar reports it and nothing is captured.
+
+### Session memory policy (optional)
+
+With no policy producer installed, automatic memory works as before. A trusted server plugin
+such as Iolaus can narrow what the official plugin does for an individual OpenCode session.
+Enable or disable the policy in the producer; there is no second switch here.
+
+**With [Iolaus](https://github.com/Ephemushroom/opencode-iolaus#session-memory-policy):**
+load both server plugins in the same OpenCode process, in either order. On an Iolaus build
+with policy support, `memoryPolicy` defaults to `true`. Main sessions keep normal memory,
+Oracle children get startup context only, and Quick children and reviewers get no automatic
+memory. Set `"memoryPolicy": false` in `$IOLAUS_HOME/iolaus.json` (normally
+`~/.iolaus/iolaus.json`) and run `/reload` to opt out. No Worker setting is required.
+
+| Mode | Automatic memory |
+|---|---|
+| `inherit` | Leave the official plugin's behavior and settings in force. |
+| `read-only` | Allow upstream startup context. Skip prompt recording and semantic priming, tool capture and summaries. |
+| `isolated` | Skip automatic context as well as recording and summaries. |
+
+These modes cannot enable anything upstream disabled. **They are not permissions.** Explicit
+searches, saves, work-state and MCP tools, Desktop reads, and OpenCode's own history and
+permissions are unchanged. A tool call can still write memory in `isolated` mode.
+
+The same-process contract is `globalThis[Symbol.for('opencode.session-memory-policy.v1')]`,
+a `Set` of resolver functions. A producer adds its function at setup and removes just that
+function at cleanup. For each relevant hook or event this package checks the live registry,
+gets a fresh `Session.Info` via `ctx.session.get`, checks the session ID and checkout, and
+passes that object as the **only** argument to each resolver. Return a mode or `undefined`
+(not mine), synchronously or by promise. The strictest answer wins, regardless of order.
+No decision is cached. Only install trusted producers: they see the full session. Producers
+must check ownership, execution identity and role themselves, including the real nonempty
+`parentID` for native children. `metadata.memory_policy = { version: 1, mode }` is a hint,
+not authority. This package reads no scheduler database.
+
+With an active resolver, missing or mismatched session data, an invalid answer, a failed
+lookup, a registry change during lookup, or a 250 ms timeout skips that automatic action.
+The next action is checked afresh. Deletion and the pre-compaction hook still reach upstream
+to clear cached context. Filtering covers the managed V2 plugin's prompt, context and tool hooks and its text,
+tool-call, execution-completion and compaction-completion events. It cannot undo earlier
+requests, affect other processes, or govern an independent capture plugin. If the sidebar
+says **standalone capture · session memory policy unavailable**, OpenCode loaded the official
+plugin directly. Remove the standalone registration to let this package manage it; this
+package will not load a second copy. Recheck the hook surface when upgrading claude-mem.
 
 ### Tools
 
@@ -189,7 +237,7 @@ add this to `~/.claude-mem/settings.json` (it also applies to Claude Code's sess
 ### Verify
 
 ```bash
-opencode plugin list   # opencode-claude-mem  0.8.3  @ephemushroom/opencode-claude-mem
+opencode plugin list   # opencode-claude-mem  0.9.0  @ephemushroom/opencode-claude-mem
 ```
 
 Open a session: the sidebar shows `▶ Memory` with an `Online` badge, and new observations carry
@@ -252,6 +300,7 @@ bun src/test-fixtures/server-runtime.ts        # installed opencode: download, c
 bun src/test-fixtures/server-runtime.ts mcp    # options.mcp registers the MCP server
 bun src/test-fixtures/server-runtime.ts start  # no Worker: the launcher is run (macOS/Linux)
 bun src/test-fixtures/server-runtime.ts standalone  # plugins/claude-mem.js present: one capture
+MEM_FIXTURE_CLAUDE_MEM_VERSION=17.16.1 bun src/test-fixtures/server-runtime.ts policy
 bun src/test-fixtures/tui-runtime.ts           # real PTY, mouse, palette, fake browser opener, dialogs
 bun src/test-fixtures/tui-runtime.ts offline   # offline state renders and toggles
 bun src/test-fixtures/tui-runtime.ts kitty     # simulated terminal replies; check PTY image output
@@ -266,6 +315,13 @@ the installed `opencode` in an isolated home with a fake Worker and model. They 
 your config or memory database. The server check downloads the real `claude-mem` release. Set `MEM_TUI_EVIDENCE_DIR` to keep the captured
 collapsed, expanded, hover, held-button, detail-dialog and re-collapsed frames and the
 fake opener's URL log.
+
+`src/session-memory-policy.test.ts` exercises late registration, changing roles, multiple
+resolvers, failures, checkout boundaries, event ordering and cleanup. The `policy` runtime
+scenario uses an isolated synthetic producer and the real official plugin. It checks startup
+injection, semantic priming, automatic writes and explicit tools in all three modes, then
+switches a session from `inherit` to `read-only` after the first model request to check that
+primed context isn't replayed and no tool observations or completion summary are sent.
 
 `bun test` includes the actual GUI entry with mocked native services and the bundled server
 with an isolated Worker and SQLite fixture. `memory-runtime.ts` creates two sessions without

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-12-21
+
+### Added
+
+- Optional session policy for managed automatic capture and context injection. Same-process
+  resolvers can narrow a session to startup context only or no automatic memory. Explicit
+  tools are unchanged. The sidebar reports when standalone capture is outside this policy.
+
 ## [0.8.3] - 2026-12-19
 
 ### Added
