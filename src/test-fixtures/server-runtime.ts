@@ -495,7 +495,15 @@ try {
     db.run("INSERT INTO sdk_sessions VALUES (1,'m','runtime-project','opencode',?)", [work])
     db.run("ALTER TABLE sdk_sessions ADD COLUMN content_session_id TEXT DEFAULT 'runtime'")
     db.close()
+    // The local index can answer before the cold download finishes. Keep this host
+    // alive until the next (permission-denied) run can load all three official tools.
+    beforeFirstReply = () =>
+      waitFor('the official files', async () => {
+        const { state } = await status()
+        return existsSync(officialPlugin) && state === 'ok'
+      })
     await opencode([pkg.name])
+    beforeFirstReply = () => Promise.resolve()
     const final = run.requests.at(-1) ?? ''
     assert.equal(
       final.match(/second-hit/g)?.length,
