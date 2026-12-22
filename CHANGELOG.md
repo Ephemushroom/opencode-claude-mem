@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.10.0] - 2026-12-22
+
+### Added
+
+- `advanced_search` filters the current checkout's local index by source, date and record kind with session-bound pagination.
+- `scoped_recall` previews an Iolaus Home selection and asks before searching Home and up to two selected repositories. Results are project-level leads, not proof of branch visibility.
+- `transcript_evidence` shows a confirmed, bounded excerpt locally on macOS when explicitly enabled. The model receives status only.
+- `handoff_save` confirms one completed Flow decision and its possible indexing cost before saving. Durable receipts help reconcile repeat calls and uncertain outcomes.
+
+The new tools target the local claude-mem 17.17.0 contract. The official three-step search and existing manual saves remain available. No Worker patch is required.
+
 ## [0.9.0] - 2026-12-21
 
 ### Added
