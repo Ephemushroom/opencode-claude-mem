@@ -9,9 +9,10 @@ import type {
 } from '../gui/contract'
 import { WorkerClient, isRecord, readWorkerSetting } from './worker-client'
 import { decodeEntities, readMemView } from './sidebar-model'
+import { matchesProject, resolveProjectName } from './project-name'
 import type { Plugin } from '@opencode/plugin'
 import { Rpc } from '@opencode/plugin/rpc'
-import { resolveProjectName } from './project-name'
+import { createCheckoutScope } from './checkout-scope'
 
 const PAGE_SIZE = 20
 const MAX_OFFSET = 10000
@@ -24,6 +25,29 @@ const output = { type: 'object', required: ['state'], properties: { state: { typ
 export const MemoryRpc = Rpc.define({
   id: 'opencode-claude-mem',
   methods: {
+    scopePreview: {
+      input: {
+        type: 'object',
+        properties: { sessionId: common.sessionId },
+        required: ['sessionId'],
+        additionalProperties: false,
+      },
+      output,
+    },
+    scopeSearch: {
+      input: {
+        type: 'object',
+        properties: {
+          sessionId: common.sessionId,
+          token: { type: 'string', minLength: 1, maxLength: 64 },
+          query: { type: 'string', minLength: 1, maxLength: 256 },
+          mode: { type: 'string', enum: ['project', 'branch'] },
+        },
+        required: ['sessionId', 'token', 'query', 'mode'],
+        additionalProperties: false,
+      },
+      output,
+    },
     page: {
       input: {
         type: 'object',
@@ -50,13 +74,6 @@ export const MemoryRpc = Rpc.define({
 })
 
 type RecordData = Record<string, unknown>
-
-// SQLite NOCASE folds ASCII only. Unicode lowercasing, trimming and substring matches
-// would authorize records that the Worker's project predicate does not match.
-function matches(value: unknown, project: string): boolean {
-  const fold = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase())
-  return typeof value === 'string' && fold(value) === fold(project)
-}
 
 function text(value: unknown): string {
   return typeof value === 'string' ? decodeEntities(value).trim() : ''
@@ -106,7 +123,10 @@ function entry(item: unknown, project: string, kind: Kind): Entry | null {
   ) {
     return null
   }
-  if (!matches(item.project, project) && !matches(item.merged_into_project, project)) {
+  if (
+    !matchesProject(item.project, project) &&
+    !matchesProject(item.merged_into_project, project)
+  ) {
     return null
   }
   return {
@@ -266,7 +286,33 @@ export async function registerMemoryRpc(ctx: Plugin.Context, capture: () => Capt
       return unavailable
     }
   }
+  const scope = createCheckoutScope(ctx)
+  const deadline = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(8000)])
   return ctx.rpc.register(MemoryRpc, {
+    scopePreview: async (input, context) => {
+      if (!isRecord(input) || typeof input.sessionId !== 'string') {
+        return { state: 'unavailable' }
+      }
+      return scope.preview(input.sessionId, deadline(context.signal))
+    },
+    scopeSearch: async (input, context) => {
+      if (
+        !isRecord(input) ||
+        typeof input.sessionId !== 'string' ||
+        typeof input.token !== 'string' ||
+        typeof input.query !== 'string' ||
+        typeof input.mode !== 'string'
+      ) {
+        return { state: 'unavailable' }
+      }
+      return scope.search(
+        input.sessionId,
+        input.token,
+        input.query,
+        input.mode,
+        deadline(context.signal)
+      )
+    },
     page: (input, context) =>
       read<PageResult>(input, 'offset', context.signal, (name, kind, offset, signal) =>
         page(name, kind, offset, capture, signal)

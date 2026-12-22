@@ -12,7 +12,14 @@ export interface ProjectNameIO {
   realpath(directory: string): string
 }
 
+// Match SQLite NOCASE, not Unicode case folding or a path prefix.
+export function matchesProject(value: unknown, project: string): boolean {
+  const fold = (name: string) => name.replace(/[A-Z]/g, (c) => c.toLowerCase())
+  return typeof value === 'string' && fold(value) === fold(project)
+}
+
 export interface ProjectNameOptions {
+  strictMappings?: boolean
   env?: Record<string, string | undefined>
   rawSettings?: string | null
   home?: string
@@ -94,12 +101,13 @@ function environmentName(
   directory: string,
   value: unknown,
   home: string,
-  io: ProjectNameIO
+  io: ProjectNameIO,
+  strict = false
 ): string | null {
   const entries: unknown =
     typeof value === 'string' ? attempt(() => JSON.parse(value), null) : value
   if (!Array.isArray(entries)) {
-    return null
+    return strict && value ? 'unknown-project' : null
   }
   const environments = entries.flatMap((entry) => {
     if (
@@ -116,6 +124,7 @@ function environmentName(
     return name && patterns.length ? [{ name, patterns, entry }] : []
   })
   if (
+    (strict && environments.length !== entries.length) ||
     environments.some(({ entry }) => {
       const { inherit } = entry
       return (
@@ -125,18 +134,17 @@ function environmentName(
       )
     })
   ) {
-    return null
+    return strict ? 'unknown-project' : null
   }
   const candidates = [
     ...new Set([directory, attempt(() => io.realpath(directory), directory)]),
   ].flatMap((candidate) => [candidate, `${candidate.replace(/[\\/]+$/, '')}/`])
-  return (
-    environments.find(({ patterns }) =>
-      candidates.some((candidate) =>
-        patterns.some((pattern) => attempt(() => matchesPattern(candidate, pattern, home), false))
-      )
-    )?.name ?? null
+  const matched = environments.filter(({ patterns }) =>
+    candidates.some((candidate) =>
+      patterns.some((pattern) => attempt(() => matchesPattern(candidate, pattern, home), false))
+    )
   )
+  return strict && matched.length > 1 ? 'unknown-project' : (matched[0]?.name ?? null)
 }
 
 export function projectNameFromRemote(remote: string): string | null {
@@ -254,7 +262,8 @@ export function resolveProjectName(directory: string, options: ProjectNameOption
     cwd,
     env['CLAUDE_MEM_PROJECT_ENVIRONMENTS'] ?? settings['CLAUDE_MEM_PROJECT_ENVIRONMENTS'],
     home,
-    io
+    io,
+    options.strictMappings
   )
   if (environment) {
     return environment
@@ -287,4 +296,38 @@ export function resolveProjectName(directory: string, options: ProjectNameOption
     ) ||
     cwd
   return checkoutName(gitRoot || cwd, baseName(root), io)
+}
+
+// Unlike sidebar labels, scoped reads cannot fall back to a directory name on broken Git.
+export function checkoutIdentity(directory: string, env: Record<string, string | undefined>) {
+  const cwd = realpathSync(directory)
+  const root = attempt(
+    () => defaultIO.git(cwd, ['rev-parse', '--show-toplevel']).replace(/\r?\n$/, ''),
+    ''
+  )
+  const checkout = root ? realpathSync(root) : cwd
+  if (!isInside(cwd, checkout)) {
+    return null
+  }
+  // Git can skip a corrupt .git and report a valid ancestor instead.
+  const stop = root ? checkout : null
+  for (let dir = cwd; dir !== stop; dir = path.dirname(dir)) {
+    if (existsSync(path.join(dir, '.git'))) {
+      return null
+    }
+    if (dir === path.dirname(dir)) {
+      break
+    }
+  }
+  const head = root ? defaultIO.git(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']).trim() : ''
+  const rawSettings = readSettingsRaw(env)
+  const project = resolveProjectName(directory, {
+    env,
+    rawSettings,
+    strictMappings: true,
+    io: { git: (dir, args) => (args[0] === 'rev-parse' ? root : defaultIO.git(dir, args)) },
+  })
+  // Detect switches between branches sharing a commit, not historical ownership.
+  const ref = root ? defaultIO.git(cwd, ['rev-parse', '--symbolic-full-name', 'HEAD']).trim() : ''
+  return { checkout, project, head, ref }
 }

@@ -9,6 +9,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
+import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,6 +25,9 @@ import { tmpdir } from 'node:os'
 // or memory database. Scenarios:
 //   (default)  cold start downloads the official files; the warm start captures with them
 //   policy     synthetic same-process resolver, real official capture and context hooks
+//   recall     synthetic selection and form answer, real Code Mode and model boundary
+//   handoff    synthetic candidate, real two-field consent; withhold remote consent
+//   advanced   local project pages without Iolaus, including final model context
 //   mcp        `options.mcp` registers claude-mem's MCP server instead of the tools
 //   start      no Worker on the port: the launcher is run and the Worker is awaited
 //   standalone the official plugin also sits in plugins/claude-mem.js: it is not loaded twice
@@ -35,7 +39,7 @@ const CLAUDE_MEM_VERSION = process.env.MEM_FIXTURE_CLAUDE_MEM_VERSION ?? '15.18.
 // listed; the rest of a namespace is found through the catalog's search.
 // 2.6.4 shows a namespace description instead of a count, and a short description
 // instead of a full signature for unpinned official tools. Count each listing once.
-const OWN_NAMESPACE = /- claude_mem (?:\(11 tools|\/\/ claude-mem memory)/g
+const OWN_NAMESPACE = /- claude_mem (?:\(1[1234] tools|\/\/ claude-mem memory)/g
 const PINNED_TOOLS = ['save_memory', 'work_state_write', 'work_state_read'].map(
   (name) => new RegExp(`tools\\.claude_mem\\.${name}\\(`, 'g')
 )
@@ -93,21 +97,55 @@ async function waitFor(what: string, done: () => boolean | Promise<boolean>): Pr
 }
 
 // The scripted model: two of this package's tools through Code Mode, then a built-in.
-const SCRIPT: readonly { name: string; input: object }[] = [
+const searches: string[] = []
+const sources = ['runtime-project', 'alpha', 'beta', 'charlie']
+let modelStart = 0
+let elapsed = 0
+const advancedScript = [
   {
     name: 'execute',
     input: {
-      code: 'return await tools.claude_mem.work_state_write({ list: "fixture", fields: { task: "ship", status: "todo" } })',
+      code: `
+    const args = {query:'decision',platform:'opencode',kind:'observation',start:'2024-01-01',end:'2024-01-01',limit:1}
+    const page = async input => {
+      const result = await tools.claude_mem.advanced_search(input)
+      return typeof result === 'string' ? JSON.parse(result) : result
+    }
+    const first = await page(args)
+    const second = await page({...args,cursor:first.cursor})
+    const evidence = await tools.claude_mem.transcript_evidence({hit:first.rows[0].hit})
+    return [first,second,evidence]`,
     },
   },
-  {
-    name: 'execute',
-    input: {
-      code: 'return await tools.claude_mem.save_memory({ text: "fixture-manual-memory", title: "Fixture note" })',
-    },
-  },
-  { name: 'read', input: { path: join(work, 'history.txt') } },
 ]
+const SCRIPT: readonly { name: string; input: object }[] =
+  scenario === 'recall' || scenario === 'handoff'
+    ? [
+        {
+          name: 'execute',
+          input: {
+            code:
+              scenario === 'handoff'
+                ? `return await tools.claude_mem.handoff_save({runID:"run_fixture",generation:1,decisionID:"final",revision:"${'a'.repeat(64)}",target:"A"})`
+                : 'return await tools.claude_mem.scoped_recall({mode:"project",query:"decision"})',
+          },
+        },
+      ]
+    : [
+        {
+          name: 'execute',
+          input: {
+            code: 'return await tools.claude_mem.work_state_write({ list: "fixture", fields: { task: "ship", status: "todo" } })',
+          },
+        },
+        {
+          name: 'execute',
+          input: {
+            code: 'return await tools.claude_mem.save_memory({ text: "fixture-manual-memory", title: "Fixture note" })',
+          },
+        },
+        { name: 'read', input: { path: join(work, 'history.txt') } },
+      ]
 
 async function handle(request: Request): Promise<Response> {
   const url = new URL(request.url)
@@ -126,9 +164,15 @@ async function handle(request: Request): Promise<Response> {
       }
       const text = JSON.stringify(body)
       run.requests.push(text)
+      if (run.requests.length === 1) {
+        modelStart = performance.now()
+      } else {
+        elapsed = Math.round(performance.now() - modelStart)
+      }
       run.injected ||= text.includes('fixture-runtime-memory')
     }
-    const step = main ? SCRIPT[run.requests.length - 1] : undefined
+    const script = scenario === 'advanced' ? advancedScript : SCRIPT
+    const step = main ? script[run.requests.length - 1] : undefined
     const call =
       step && names.includes(step.name)
         ? { name: step.name, arguments: JSON.stringify(step.input) }
@@ -188,6 +232,22 @@ async function handle(request: Request): Promise<Response> {
     return Response.json({ status: 'ok', sessionDbId: 1, promptNumber: 1 })
   }
   run.gets.push(url.pathname)
+  if (url.pathname === '/api/search' && scenario === 'recall') {
+    const key = url.searchParams.get('project') ?? ''
+    searches.push(key)
+    const rows = sources.map((project, i) => ({
+      project,
+      memory_session_id: project,
+      id: i + 1,
+      title: i === 3 ? 'C-bait' : `lead-${project}`,
+      score: i * 100,
+      narrative: 'forbidden-body',
+      platform_source: 'opencode',
+      created_at_epoch: 1704067200000,
+    }))
+    const row = rows.find((r) => r.project === key)
+    return Response.json({ observations: [rows[3], row, row] })
+  }
   if (url.pathname === '/api/health') {
     return Response.json({
       status: 'ok',
@@ -227,9 +287,83 @@ await writeFile(
   })
 )
 
-async function opencode(plugins: Parameters<typeof runtimeConfig>[1]): Promise<string> {
+async function recallSession(binary: string, env: Record<string, string | undefined>) {
+  const socket = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() })
+  const { url } = socket
+  await socket.stop(true)
+  const password = crypto.randomUUID()
+  const child = Bun.spawn([binary, 'serve', '--hostname', '127.0.0.1', '--port', url.port], {
+    cwd: work,
+    env: { ...env, OPENCODE_PASSWORD: password },
+    stdout: 'ignore',
+    stderr: 'inherit',
+  })
+  async function api(path: string, body?: object) {
+    const response = await fetch(`${url}api/${path}`, {
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Basic ${btoa(`opencode:${password}`)}`,
+      },
+      method: body ? 'POST' : 'GET',
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(60000),
+    })
+    const text = await response.text()
+    assert.ok(response.ok, text.slice(-500))
+    return text ? JSON.parse(text).data : null
+  }
+  try {
+    await waitFor('serve', () =>
+      api('info').then(
+        () => true,
+        () => false
+      )
+    )
+    const { id } = await api('session', { agent: 'build', location: { directory: work } })
+    await api(`session/${id}/prompt`, { text: 'fixture-runtime-prompt', delivery: 'queue' })
+    const forms = `session/${id}/form`
+    await waitFor('consent', async () => {
+      assert.ok(
+        run.requests.length < 2,
+        JSON.stringify(JSON.parse(run.requests.at(-1) ?? '{}').messages)?.slice(-500)
+      )
+      const [form] = await api(forms)
+      if (!form) {
+        return false
+      }
+      assert.ok(JSON.stringify(form).includes('费用'))
+      assert.equal(searches.length, 0)
+      if (scenario === 'handoff') {
+        assert.match(JSON.stringify(form), /local-only-decision/)
+        assert.match(JSON.stringify(form), /alpha/)
+        assert.equal(posted('/api/memory/save').length, 0)
+      }
+      await api(`${forms}/${form.id}/reply`, {
+        answer: scenario === 'handoff' ? { allow: true, remote: false } : { allow: true },
+      })
+      return true
+    })
+    await api(`experimental/session/${id}/wait`, {})
+    return ''
+  } finally {
+    child.kill()
+    await child.exited
+  }
+}
+
+async function opencode(
+  plugins: Parameters<typeof runtimeConfig>[1],
+  denyAdvanced = false
+): Promise<string> {
   run = { requests: [], posts: [], gets: [], injected: false }
   const runtime = runtimeConfig('v2', plugins, origin)
+  if (denyAdvanced && 'permissions' in runtime.config) {
+    runtime.config.permissions.push({
+      action: 'claude_mem_advanced_search',
+      resource: '*',
+      effect: 'deny',
+    })
+  }
   await writeFile(join(config, 'opencode.json'), JSON.stringify(runtime.config))
   const binary = Bun.which(runtime.binary)
   assert.ok(binary, `${runtime.binary} must be installed for manual runtime QA`)
@@ -260,6 +394,9 @@ async function opencode(plugins: Parameters<typeof runtimeConfig>[1]): Promise<s
   // the scripted model simple, and the session id must not leak into the child.
   delete env.OPENCODE_EXPERIMENTAL_CODE_MODE
   delete env.OPENCODE_SESSION_ID
+  if (scenario === 'recall' || scenario === 'handoff') {
+    return recallSession(binary, env)
+  }
   const child = Bun.spawn([binary, ...runtime.args, 'fixture-runtime-prompt'], {
     cwd: work,
     stdout: 'pipe',
@@ -347,6 +484,118 @@ try {
     process.stdout.write(
       `${JSON.stringify({ passed: true, scenario, claudeMem: CLAUDE_MEM_VERSION, cold, warm: { observations: posted('/api/sessions/observations').length, injected: run.injected } })}\n`
     )
+  } else if (scenario === 'advanced') {
+    const db = new Database(join(root, '.claude-mem', 'claude-mem.db'))
+    db.run(`CREATE TABLE sdk_sessions(id INTEGER, memory_session_id TEXT, project TEXT, platform_source TEXT, cwd TEXT);
+      CREATE TABLE observations(id INTEGER, memory_session_id TEXT, project TEXT, created_at_epoch INTEGER, title TEXT, narrative TEXT);
+      INSERT INTO observations VALUES (1,'m','runtime-project',1704067200000,'decision first-hit','forbidden-body'),
+        (2,'m','runtime-project',1704067200000,'decision second-hit','forbidden-body'),
+        (3,'m','charlie',1704067200000,'decision C-bait','forbidden-body');
+      ALTER TABLE observations ADD COLUMN prompt_number INTEGER DEFAULT 7`)
+    db.run("INSERT INTO sdk_sessions VALUES (1,'m','runtime-project','opencode',?)", [work])
+    db.run("ALTER TABLE sdk_sessions ADD COLUMN content_session_id TEXT DEFAULT 'runtime'")
+    db.close()
+    await opencode([pkg.name])
+    const final = run.requests.at(-1) ?? ''
+    assert.equal(
+      final.match(/second-hit/g)?.length,
+      1,
+      JSON.stringify(JSON.parse(final).messages).slice(-700)
+    )
+    assert.equal(final.match(/first-hit/g)?.length, 1)
+    assert.ok(final.indexOf('second-hit') < final.indexOf('first-hit'))
+    assert.doesNotMatch(final, /C-bait|forbidden-body/)
+    assert.match(JSON.stringify(JSON.parse(final).messages), /Unavailable: select a fresh/)
+    assert.equal(posted('/api/transcript/turn').length, 0)
+    assert.doesNotMatch(JSON.stringify(run.posts), /forbidden-body|不要提交/)
+    assert.equal(run.gets.includes('/api/search'), false)
+    assert.equal(posted('/api/memory/save').length, 0)
+    process.stdout.write(
+      `${JSON.stringify({ scenario, version: CLAUDE_MEM_VERSION, pages: 2, duplicates: 0, addedChars: final.length - firstRequest().length, elapsed })}\n`
+    )
+    await opencode([pkg.name], true)
+    const blocked = run.requests.at(-1) ?? ''
+    assert.doesNotMatch(
+      JSON.stringify(JSON.parse(blocked).messages).slice(-700),
+      /first-hit|second-hit/
+    )
+    assert.match(
+      JSON.stringify(JSON.parse(blocked).messages).slice(-700),
+      /Unknown tool|denied|permission/i
+    )
+    for (const tool of OFFICIAL_TOOLS) {
+      assert.equal(firstRequest().match(tool)?.length, 1)
+    }
+    process.stdout.write('advanced: deny enforced, three official tools offered once\n')
+  } else if (scenario === 'recall' || scenario === 'handoff') {
+    const db = new Database(join(root, '.claude-mem', 'claude-mem.db'))
+    db.run(`CREATE TABLE sdk_sessions(memory_session_id TEXT, project TEXT, platform_source TEXT, cwd TEXT);
+      CREATE TABLE observations(id INTEGER, memory_session_id TEXT, project TEXT)`)
+    const projects = sources.map((project, i) => {
+      const directory = join(root, project)
+      db.run("INSERT INTO sdk_sessions VALUES (?,?,'opencode',?)", [project, project, directory])
+      db.run('INSERT INTO observations VALUES (?,?,?)', [i + 1, project, project])
+      return { directory, alias: ['', 'A', 'B', 'C'][i] || undefined }
+    })
+    if (scenario === 'handoff') {
+      db.run(`ALTER TABLE sdk_sessions ADD COLUMN id INTEGER DEFAULT 1;
+        ALTER TABLE observations ADD COLUMN created_at_epoch INTEGER DEFAULT 1704067200000;
+        ALTER TABLE observations ADD COLUMN title TEXT DEFAULT 'local';
+        ALTER TABLE observations ADD COLUMN metadata TEXT;
+        ALTER TABLE observations ADD COLUMN narrative TEXT`)
+    }
+    db.close()
+    await Promise.all(projects.slice(1).map((p) => mkdir(p.directory)))
+    const folder = join(root, 'selection')
+    await mkdir(folder)
+    await writeFile(
+      join(folder, 'server.js'),
+      `export default { id: 'fixture-selection', setup(ctx) {
+      const projects = ${JSON.stringify(projects.slice(0, 3))}
+      const expiresAt = Date.now() + 120000
+      const selections = globalThis[Symbol.for('opencode.home-memory-scope.v1')] ??= new Set()
+      const policies = globalThis[Symbol.for('opencode.session-memory-policy.v1')] ??= new Set()
+      const select = r => r.directory === projects[0].directory && r.sessionID && r.agent && r.messageID ? { ok:true, projects, expiresAt } : undefined
+      const policy = () => 'inherit'
+      selections.add(select)
+      policies.add(policy)
+      const drafts=globalThis[Symbol.for('opencode.flow-handoff.v1')] ??= new Set()
+      const draft=()=>({ok:true,candidate:{version:1,runID:'run_fixture',generation:1,decisionID:'final',revision:'a'.repeat(64),findings:{decision:'local-only-decision'},sources:[{nodeID:'build',generation:1,attempt:1,project:'A',branch:'unverified',verification:'verified',checksPassed:['test']}],reviews:[],review:'unverified',deployment:'unverified',merge:'unverified',implementation:'unverified'}})
+      if(${scenario === 'handoff'}) drafts.add(draft)
+      return () => { selections.delete(select); policies.delete(policy); drafts.delete(draft) }
+    } }`
+    )
+    const producer = pathToFileURL(folder).href
+    for (const plugins of [
+      [producer, pkg.name],
+      [pkg.name, producer],
+    ]) {
+      searches.length = 0
+      // eslint-disable-next-line no-await-in-loop
+      await opencode(plugins)
+      const final = run.requests.at(-1) ?? ''
+      if (scenario === 'handoff') {
+        assert.match(final, /cancelled/)
+        assert.doesNotMatch(final, /local-only-decision/)
+        assert.equal(posted('/api/memory/save').length, 0)
+        process.stdout.write(
+          'handoff: real host withheld remote consent, no save or draft in model context\n'
+        )
+      } else {
+        assert.deepEqual(
+          searches.toSorted(),
+          ['alpha', 'beta', 'runtime-project'],
+          JSON.stringify(JSON.parse(final).messages).slice(-1200)
+        )
+        assert.ok(!final.includes('C-bait') && !final.includes('forbidden-body'))
+        assert.equal(final.match(/lead-/g)?.length, 3)
+        assert.equal(firstRequest().includes('lead-'), false)
+        assert.equal(posted('/api/memory/save').length, 0)
+        process.stdout.write(
+          `${JSON.stringify({ scenario, producerFirst: plugins[0] === producer, searches, C: 0, addedChars: final.length - firstRequest().length, elapsed })}\n`
+        )
+      }
+    }
   } else if (scenario === 'policy') {
     // Warm the verified release before testing the first prompt in each policy mode.
     beforeFirstReply = () =>

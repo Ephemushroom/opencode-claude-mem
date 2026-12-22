@@ -36,7 +36,8 @@ async function resolveMode(
   id: unknown,
   active: Resolver[],
   disposed: () => boolean,
-  subscription?: AbortSignal
+  subscription?: AbortSignal,
+  requireInherit = false
 ): Promise<Mode> {
   if (typeof id !== 'string' || !id.trim() || typeof ctx.session?.get !== 'function') {
     return 'isolated'
@@ -63,6 +64,9 @@ async function resolveMode(
       return 'isolated'
     }
     const modes = await Promise.all(active.map(async (resolve) => resolve(info)))
+    if (requireInherit && !modes.includes('inherit')) {
+      return 'isolated'
+    }
     if (!stillActive(active)) {
       return 'isolated'
     }
@@ -79,6 +83,21 @@ async function resolveMode(
     clearTimeout(timer)
     subscription?.removeEventListener('abort', cancel)
   }
+}
+
+// Unlike automatic capture, expanding a read requires a live, affirmative producer.
+export async function permitsRecall(
+  ctx: PolicyHost,
+  id: string,
+  disposed: () => boolean,
+  signal: AbortSignal
+) {
+  const active = resolvers()
+  return (
+    active.length > 0 &&
+    !signal.aborted &&
+    (await resolveMode(ctx, id, active, disposed, signal, true)) === 'inherit'
+  )
 }
 
 // A private view, including for frozen host domains. Preserve the receiver for host methods

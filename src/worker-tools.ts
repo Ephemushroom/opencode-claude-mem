@@ -4,7 +4,16 @@
  * and result text follow claude-mem's MCP server, so its documentation applies unchanged.
  */
 import { ensureWorker, isConnectionRefused } from './worker-start'
-import { getWorkerBaseUrl, isRecord, readWorkerSetting, workerHeaders } from './worker-client'
+import {
+  getWorkerBaseUrl,
+  isRecord,
+  readWorkerSetting,
+  tokenHeaders,
+  workerHeaders,
+} from './worker-client'
+import { handoffTool } from './handoff-save'
+export { createAdvancedSearch } from './advanced-search'
+export { createTranscriptEvidence } from './transcript-evidence'
 
 const REQUEST_TIMEOUT_MS = 30_000
 // Corpus work can run for minutes: the Worker pings every 10s, so silence means it is gone.
@@ -322,6 +331,22 @@ function pick(input: unknown, keys: readonly string[]): Record<string, unknown> 
   )
 }
 
+function saveBody(input: unknown, directory: string) {
+  return { ...pick(input, ['text', 'title', 'project', 'metadata']), cwd: directory }
+}
+
+export const createHandoffSave = handoffTool((base, settings, input, directory, signal) => {
+  const body = saveBody(input, directory)
+  return fetch(`${base}/api/memory/save`, {
+    method: 'POST',
+    redirect: 'error',
+    signal,
+    headers: { ...tokenHeaders(base, settings), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    proxy: '',
+  })
+})
+
 export function createWorkerTools(options: WorkerToolOptions): WorkerTool[] {
   const baseUrl = options.baseUrl ?? getWorkerBaseUrl()
   const startWorker =
@@ -331,7 +356,7 @@ export function createWorkerTools(options: WorkerToolOptions): WorkerTool[] {
       return worker.status === 'running'
     })
   const corpusIdleTimeoutMs = options.corpusIdleTimeoutMs ?? CORPUS_IDLE_TIMEOUT_MS
-  // Read per request: the token can be set while OpenCode stays open.
+  // Resolve headers lazily so token changes take effect without restarting OpenCode.
   const headers = (extra: Record<string, string> = {}) => ({ ...workerHeaders(baseUrl), ...extra })
 
   /**
@@ -560,7 +585,7 @@ export function createWorkerTools(options: WorkerToolOptions): WorkerTool[] {
       },
       async (input, signal) => {
         // The route is strict about its keys; `cwd` lets the Worker resolve the project.
-        const body = { ...pick(input, ['text', 'title', 'project', 'metadata']), cwd: directory }
+        const body = saveBody(input, directory)
         const response = await withWorker(() => request(signal, '/api/memory/save', body))
         return formatResponse('save', await response.json())
       }

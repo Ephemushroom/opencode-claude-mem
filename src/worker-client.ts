@@ -304,6 +304,94 @@ export function workerHeaders(baseUrl: string = getWorkerBaseUrl()): Record<stri
 
 // oxlint-disable-next-line typescript/no-extraneous-class
 export class WorkerClient {
+  static async transcriptTurn(
+    env: Record<string, string | undefined>,
+    turn: object,
+    signal: AbortSignal
+  ) {
+    try {
+      const settings = readSettingsRaw(env)
+      const endpoint = parseWorkerEndpoint(env, settings)
+      if (!isLoopbackHost(endpoint.host)) {
+        return null
+      }
+      const base = workerUrl(endpoint)
+      const response = await fetch(`${base}/api/transcript/turn`, {
+        method: 'POST',
+        headers: { ...tokenHeaders(base, settings), 'content-type': 'application/json' },
+        body: JSON.stringify({ ...turn, question: 'Verify the selected observation' }),
+        signal,
+        redirect: 'error',
+        proxy: '',
+      })
+      return response.ok ? ((await response.json()) as unknown) : null
+    } catch {
+      return null
+    }
+  }
+
+  static async localVersion(env: Record<string, string | undefined>, signal: AbortSignal) {
+    try {
+      const settings = readSettingsRaw(env)
+      const endpoint = parseWorkerEndpoint(env, settings)
+      if (!isLoopbackHost(endpoint.host)) {
+        return null
+      }
+      const base = workerUrl(endpoint)
+      const response = await fetch(`${base}/api/health`, {
+        headers: tokenHeaders(base, settings),
+        signal,
+        redirect: 'error',
+        proxy: '',
+      })
+      const data: unknown = response.ok ? await response.json() : null
+      return isRecord(data) && typeof data.version === 'string' ? data.version : null
+    } catch {
+      return null
+    }
+  }
+
+  static async searchProject(
+    env: Record<string, string | undefined>,
+    project: string,
+    query: string,
+    signal: AbortSignal
+  ) {
+    try {
+      const settings = readSettingsRaw(env)
+      const endpoint = parseWorkerEndpoint(env, settings)
+      if (!isLoopbackHost(endpoint.host) || !project.trim() || !query.trim()) {
+        return null
+      }
+      const base = workerUrl(endpoint)
+      const params = new URLSearchParams({
+        query,
+        project,
+        type: 'observations',
+        platformSource: 'opencode',
+        viewer: 'true',
+        format: 'json',
+        deep: 'false',
+        includeTranscripts: 'false',
+        orderBy: 'date_desc',
+        limit: '3',
+        offset: '0',
+      })
+      const response = await fetch(`${base}/api/search?${params}`, {
+        headers: tokenHeaders(base, settings),
+        signal,
+        redirect: 'error',
+        proxy: '',
+      })
+      const payload: unknown = response.ok ? await response.json() : null
+      return isRecord(payload) && Array.isArray(payload.observations)
+        ? (payload.observations as unknown[])
+        : null
+    } catch {
+      return null
+    }
+  }
+
   private static readonly BASE_URL = getWorkerBaseUrl()
   // The official OpenCode plugin cannot target an explicit Worker URL, so the server part
   // captures nothing; reading the host-and-port Worker instead would show another store.

@@ -240,8 +240,12 @@ try {
       },
     },
   })
-  assert.equal(tools.length, 11)
-  assert.equal(new Set(tools).size, 11)
+  assert.equal(tools.length, 15)
+  assert.equal(new Set(tools).size, tools.length)
+  assert.ok(tools.includes('transcript_evidence'))
+  assert.ok(tools.includes('advanced_search'))
+  assert.ok(tools.includes('scoped_recall'))
+  assert.ok(tools.includes('handoff_save'))
   await cleanup()
   process.stdout.write('PASS memory RPC')
 } finally {

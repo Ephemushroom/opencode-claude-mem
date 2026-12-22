@@ -222,8 +222,92 @@ Code Mode, `claude_mem_save_memory` as a direct tool call). The official plugin 
 | `save_memory` | Save a durable note |
 | `work_state_write` / `work_state_read` | Per-project to-do lists and working state, shown at session start |
 | `dumb_search` | One-call lookup by title overlap |
+| `advanced_search` | Read-only local index for the verified current checkout, without Iolaus |
+| `transcript_evidence` | Confirm one selected observation and inspect its original turn locally (opt-in macOS only) |
+| `scoped_recall` | Preview or confirm a project-level search of this turn’s Iolaus Home selection |
+| `handoff_save` | Ask for one confirmed Flow decision to be saved to one selected project |
 | `get_tool_uses` | Raw tool input/output for selected ids |
 | `build_corpus`, `list_corpora`, `prime_corpus`, `query_corpus`, `rebuild_corpus`, `reprime_corpus` | Knowledge corpora |
+
+For an explicit project-level lookup in Code Mode:
+
+```js
+const filters = { query: 'migration', platform: 'opencode', kind: 'observation',
+  start: '2026-01-01', end: '2026-01-31', limit: 5 }
+return await tools.claude_mem.advanced_search(filters)
+```
+
+Dates are inclusive UTC calendar days. Repeat the same filters with `cursor` from the
+previous page within 60 seconds. Cursors are single-use and session-bound. Restart without
+the cursor if the checkout or matching index changes. Results sort by time then numeric ID,
+both descending (default 5, maximum 10 per page, 100 total; narrow filters if `truncated`).
+Use `(project, platform, kind, id)` together. Branch and merge status are **unverified**.
+
+The literal query (1–256 characters, ASCII case-insensitive) matches an `observation`
+title by default, a `summary` request, `prompt` text, `event` archive slot (e.g. `turn`),
+or `tool` name. Only short labels or titles appear, never prompt text, archive payloads
+or tool I/O. `platform` defaults to `opencode`; `claude` also requires checkout proof.
+Do not pass a directory or project. For other repositories use `scoped_recall` below.
+
+This tool checks local Worker health and reads the verified 17.17.0 SQLite schema
+read-only. It does not call semantic search, expand transcripts or write memory. Normal
+host permissions and official session capture still apply. MCP mode skips this namespace.
+
+**Checking original wording.** For a trusted local macOS server with a desktop, opt in
+by setting `OPENCODE_MEM_LOCAL_TRANSCRIPT=1` in the server environment. Only when the user
+asks to verify the wording, pass `{hit: selectedRow.hit}` to `tools.claude_mem.transcript_evidence`.
+Use a fresh OpenCode observation from `advanced_search`, not an ID or page cursor. The handle
+is single-use, tied to the calling session and checkout, and expires after 60 seconds.
+Check the project, observation, time and turn in the native confirmation dialog before
+approving. **Project only; historical branch unverified.** Strict branch requests are unsupported.
+
+Only a complete local 17.17.0 archive turn with one matching observation and exactly a user
+question and final answer is displayed. Each excerpt is limited to 480 UTF-16 units; suspected
+secrets and markup cut off the remaining text. Review privately: filtering cannot identify
+every secret. History is untrusted, never current authorization. The tool and outer `execute`
+receive status only, not excerpts. No fallback to transcript segments, save or re-observation.
+Without local display, confirmation, archive access or proof of origin, the tool refuses.
+Other versions, remote Workers, disabled archives or ambiguous checkouts may be unavailable;
+missing session paths are excluded and ambiguous rows omitted. An empty page is not proof
+of no history. There is no wider fallback. The official three-step tools remain separate.
+
+In a primary session with Iolaus Home and memory policy enabled, use
+`homerepo.memory_scope({ select: true })` to choose up to two local references in addition
+to Home. `claude_mem.scoped_recall({})` previews the mapping without querying the Worker.
+`claude_mem.scoped_recall({ mode: 'project', query: 'why this design?' })` asks for
+one-time confirmation of the query and scope: Worker search may use a paid remote service.
+Only verified local OpenCode observations are eligible. The three leads at most are not
+branch or merge evidence; `mode: 'branch'` is refused. A partial response or missing
+checkout provenance does not imply empty history. Without the selection or policy provider,
+use the existing single-project tools. No automatic cross-project context is added.
+
+### Save a Flow decision
+
+In the owning primary session, preview a completed Flow with `flow.handoff({run_id,
+generation})`. Edit there first (a decision is required). In the same turn, pass only its
+identity and **one** target, normally `Home` for shared decisions:
+
+```js
+const { runID, generation, decisionID, revision } = candidate
+return await tools.claude_mem.handoff_save({ runID, generation, decisionID, revision, target: 'Home' })
+```
+
+Other targets must be aliases explicitly selected with `homerepo.memory_scope` this turn.
+Requires the native tools (not MCP), Iolaus v1 handoff, selection and policy providers,
+and a local 17.17.0 Worker with checkout evidence for the project. The host form shows
+the final text, sources, checkout and up to three possible duplicate IDs (local observation
+titles containing the first word, up to 12 characters; not exhaustive). Check both the
+single save and possible paid remote indexing to proceed. Cancel to edit or change targets,
+then preview again. No Flow status is changed. Ordinary `save_memory` notes are separate;
+never use them to retry a handoff.
+
+The key covers run, generation, decision, project and OpenCode platform, not edits. A new
+decision or generation can pass `supersedes: 123` to reference a previous verified handoff
+in the same checkout without overwriting it. Keep `claude-mem.db.handoffs` beside the local
+database: it stores only digests and observation IDs. A reservation survives a crash even
+before dispatch. After an unknown outcome, re-preview the same decision and call with the
+same identity to reconcile against local rows. If unresolved, inspect manually; do not
+delete the receipt or resend. Only `saved #…` or `existing #…` identifies a verified row.
 
 ### Share memory across Claude Code and OpenCode
 
@@ -301,6 +385,7 @@ bun src/test-fixtures/server-runtime.ts mcp    # options.mcp registers the MCP s
 bun src/test-fixtures/server-runtime.ts start  # no Worker: the launcher is run (macOS/Linux)
 bun src/test-fixtures/server-runtime.ts standalone  # plugins/claude-mem.js present: one capture
 MEM_FIXTURE_CLAUDE_MEM_VERSION=17.16.1 bun src/test-fixtures/server-runtime.ts policy
+bun src/test-fixtures/server-runtime.ts recall
 bun src/test-fixtures/tui-runtime.ts           # real PTY, mouse, palette, fake browser opener, dialogs
 bun src/test-fixtures/tui-runtime.ts offline   # offline state renders and toggles
 bun src/test-fixtures/tui-runtime.ts kitty     # simulated terminal replies; check PTY image output
