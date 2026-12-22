@@ -16,11 +16,17 @@
  */
 import { type CaptureStatusWriter, captureStatusWriter } from './capture-status'
 import { type PolicyHost, officialContext } from './session-memory-policy'
-import { TOOL_NAMESPACE, createWorkerTools } from './worker-tools'
+import {
+  TOOL_NAMESPACE,
+  createHandoffSave,
+  createTranscriptEvidence,
+  createWorkerTools,
+} from './worker-tools'
 import { dirname, join } from 'node:path'
 import { ensureWorker, workerState } from './worker-start'
 import { isRecord, readWorkerSetting } from './worker-client'
 import type { Plugin } from '@opencode/plugin'
+import { createScopedRecall } from './scoped-recall'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -336,11 +342,16 @@ const plugin: Plugin.Plugin = {
       }
       const useMcp = ctx.options['mcp'] === true
       if (!useMcp) {
+        const evidence = createTranscriptEvidence(ctx, process.env, undefined, () => disposed)
         const registration = await ctx.tool.transform((editor) => {
           editor.namespace(TOOL_NAMESPACE)
           for (const tool of createWorkerTools({ directory })) {
             editor.add(tool)
           }
+          editor.add(createScopedRecall(ctx, () => disposed))
+          editor.add(createHandoffSave(ctx, () => disposed))
+          editor.add(evidence.search)
+          editor.add(evidence.tool)
         })
         keep(() => registration.dispose())
       }

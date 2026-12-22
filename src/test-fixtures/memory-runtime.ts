@@ -1,6 +1,7 @@
 import type { DetailResult, PageResult } from '../../gui/contract'
 import { dirname, join, resolve } from 'node:path'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { serveRuntimePackage } from './runtime-package'
@@ -25,6 +26,15 @@ const data = [
   { id: 4, title: 'no proof' },
 ]
 let writes = 0
+const searches: string[] = []
+const store = join(root, 'isolated-worker')
+await mkdir(store)
+const db = new Database(join(store, 'claude-mem.db'))
+db.run(`CREATE TABLE sdk_sessions(memory_session_id TEXT, project TEXT, platform_source TEXT, cwd TEXT);
+  CREATE TABLE observations(id INTEGER, memory_session_id TEXT, project TEXT);
+  INSERT INTO observations VALUES (1,'m','alpha')`)
+db.run("INSERT INTO sdk_sessions VALUES ('m','alpha','opencode',?)", [work])
+db.close()
 const worker = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -36,6 +46,17 @@ const worker = Bun.serve({
     }
     if (pathname === '/api/stats') {
       return Response.json({ database: { observations: 4 } })
+    }
+    if (pathname === '/api/search') {
+      searches.push(searchParams.get('project') ?? '')
+      return Response.json({
+        observations: data.map((row) => ({
+          ...row,
+          memory_session_id: 'm',
+          created_at_epoch: 1704067200000,
+          platform_source: 'opencode',
+        })),
+      })
     }
     if (pathname === '/api/processing-status') {
       return Response.json({ queueDepth: 2 })
@@ -162,6 +183,21 @@ try {
   const second = await call<{ data: { id: string } }>('session', { location: { directory: other } })
   await verifyPlugin()
   const base = { sessionId: session.data.id, kind: 'observation' }
+  const view = await rpc<{ token: string; project: string }>('scopePreview', {
+    sessionId: base.sessionId,
+  })
+  assert.equal(view.project, 'alpha')
+  assert.deepEqual(await rpc('scopePreview', { sessionId: second.data.id }), {
+    state: 'unavailable',
+  })
+  const read = { sessionId: base.sessionId, token: view.token, query: 'why', mode: 'project' }
+  const index = await rpc<{ rows: { id: number }[] }>('scopeSearch', read)
+  assert.deepEqual(
+    index.rows.map((row) => row.id),
+    [1]
+  )
+  assert.deepEqual(await rpc('scopeSearch', read), { state: 'unavailable' })
+  assert.deepEqual(searches, ['alpha'])
   const result = await rpc<PageResult>('page', { ...base, offset: 0 })
   assert.equal(result.state, 'ready', JSON.stringify(result))
   assert.deepEqual(
@@ -202,7 +238,7 @@ try {
   assert.deepEqual(await rpc('detail', { ...base, id: 1 }), detail)
   assert.equal(writes, 0)
   process.stdout.write(
-    `${JSON.stringify({ passed: true, packed, id, alpha: [1, 2], beta: [3], reload: true, writes })}\n`
+    `${JSON.stringify({ passed: true, packed, id, alpha: [1, 2], beta: [3], searches, reload: true, writes })}\n`
   )
 } finally {
   child.kill()
