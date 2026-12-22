@@ -229,6 +229,11 @@ Code Mode, `claude_mem_save_memory` as a direct tool call). The official plugin 
 | `get_tool_uses` | Raw tool input/output for selected ids |
 | `build_corpus`, `list_corpora`, `prime_corpus`, `query_corpus`, `rebuild_corpus`, `reprime_corpus` | Knowledge corpora |
 
+**New in 0.10.0:** the four project memory tools target a local claude-mem 17.17.0 Worker.
+`advanced_search` and `transcript_evidence` work without Iolaus. For `scoped_recall` and
+`handoff_save`, use an [Iolaus build with Home selection and Flow handoff](https://github.com/Ephemushroom/opencode-iolaus/pull/99).
+No automatic cross-project search or handoff save is enabled by installing the update.
+
 For an explicit project-level lookup in Code Mode:
 
 ```js
@@ -321,7 +326,7 @@ add this to `~/.claude-mem/settings.json` (it also applies to Claude Code's sess
 ### Verify
 
 ```bash
-opencode plugin list   # opencode-claude-mem  0.9.0  @ephemushroom/opencode-claude-mem
+opencode plugin list   # opencode-claude-mem  0.10.0  @ephemushroom/opencode-claude-mem
 ```
 
 Open a session: the sidebar shows `▶ Memory` with an `Online` badge, and new observations carry
